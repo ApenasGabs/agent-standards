@@ -189,6 +189,106 @@ test('audit: queda da conexão falha alto em vez de sair em silêncio', async (t
   await assert.rejects(runUxAudit({ target: dir, config, browser }), (err) => err instanceof UxAuditError && /perdeu a conexão/.test(err.message));
 });
 
+test('métricas estendidas: html lang, sticky header, cramped targets, input zoom, CTA genérico, disabled e nested cards', () => {
+  const metrics = base({
+    innerHeight: 812,
+    htmlLang: null,
+    stickyHeader: { selector: 'header.top', height: 435, position: 'sticky' },
+    crampedTargets: [{ a: 'Pausar', b: 'Pular', selector: 'button.pause', gap: 4 }],
+    inputs: [{ selector: 'input.busca', type: 'text', placeholder: 'Buscar', hasVisibleLabel: false, fontSize: 14 }],
+    genericButtons: [
+      { selector: 'button.ok', text: 'OK' },
+      { selector: 'button.save', text: 'Salvar endereço' },
+    ],
+    disabledWithoutReason: [{ selector: 'button.next', label: 'Continuar' }],
+    nestedCards: [{ selector: 'div.inner-card', depth: 2 }],
+  });
+  const found = evaluateMetrics(metrics, MOBILE, LIMITS);
+  assert.deepEqual(rules(found), [
+    'ux-html-lang:medium',
+    'ux-sticky-header-height:medium',
+    'ux-cramped-targets:medium',
+    'ux-input-zoom:medium',
+    'ux-generic-cta:medium',
+    'ux-disabled-without-reason:medium',
+    'ux-nested-cards:medium',
+  ]);
+  assert.match(found[1].description, /54%/);
+  // Em desktop (touch: false), crampedTargets e input-zoom não disparam.
+  const desktopFound = evaluateMetrics({ ...metrics, innerWidth: 1440, scrollWidth: 1440, innerHeight: 900 }, DESKTOP, LIMITS);
+  assert.deepEqual(rules(desktopFound), [
+    'ux-html-lang:medium',
+    'ux-sticky-header-height:medium',
+    'ux-generic-cta:medium',
+    'ux-disabled-without-reason:medium',
+    'ux-nested-cards:medium',
+  ]);
+});
+
+test('audit e relatório: persiste signals/controlMap no JSON e renderiza seção de Sinais no UX_AUDIT.md', async (t) => {
+  const dir = tmp(t);
+  const config = resolveAuditConfig({
+    baseUrl: 'http://app',
+    routes: ['/remote'],
+    themes: [{ name: 'dark', colorScheme: 'dark' }],
+    viewports: [MOBILE],
+  });
+  const browser = fakeBrowser({
+    metricsFor: (w) =>
+      base({
+        innerWidth: w,
+        scrollWidth: w,
+        innerHeight: 812,
+        scrollHeight: 920,
+        htmlLang: 'pt-BR',
+        stickyHeader: { selector: 'header.sticky', height: 420, position: 'sticky' },
+        nestedCards: [{ selector: 'div.inner', depth: 1 }],
+        controlMap: [
+          {
+            selector: 'button.pause',
+            role: 'button',
+            type: 'button',
+            accessibleName: 'Pausar',
+            visibleText: 'Pausar',
+            isIconOnly: false,
+            disabled: false,
+            hasReason: false,
+            bbox: { x: 25, y: 195, w: 131, h: 44, cx: 90, cy: 217 },
+            inline: false,
+            aboveFold: true,
+            inThumbZone: false,
+            region: { landmark: 'header', position: 'sticky' },
+            group: 'div.player',
+            fontSize: 14,
+          },
+        ],
+      }),
+  });
+  await runUxAudit({ target: dir, config, browser });
+  const saved = JSON.parse(readFileSync(join(dir, '.ux-review', 'ux-report.json'), 'utf-8'));
+  assert.equal(saved.matrix[0].signals.controlCount, 1);
+  assert.equal(saved.matrix[0].signals.aboveFoldControls, 1);
+  assert.equal(saved.matrix[0].signals.controlMap[0].accessibleName, 'Pausar');
+  const md = readFileSync(join(dir, '.ux-review', 'UX_AUDIT.md'), 'utf-8');
+  assert.match(md, /## Sinais de Auditoria \(Mapa de Controles\)/);
+  assert.match(md, /420px \(52%\)/);
+  assert.match(md, /skills\/ux-auditor/);
+});
+
+test('base modular standards/ux e skill ux-auditor existem e todos os módulos do índice são válidos', () => {
+  const root = join(import.meta.dirname, '..');
+  const indexPath = join(root, 'standards', 'ux', 'index.md');
+  assert.ok(existsSync(indexPath), 'standards/ux/index.md deve existir');
+  assert.ok(existsSync(join(root, 'skills', 'ux-auditor', 'SKILL.md')), 'skills/ux-auditor/SKILL.md deve existir');
+  const indexContent = readFileSync(indexPath, 'utf-8');
+  const refs = [...indexContent.matchAll(/\]\((0\d-[a-z-]+\.md)\)/g)].map((m) => m[1]);
+  const uniqueRefs = [...new Set(refs)];
+  assert.equal(uniqueRefs.length, 6);
+  for (const file of uniqueRefs) {
+    assert.ok(existsSync(join(root, 'standards', 'ux', file)), `Módulo referenciado ausente: ${file}`);
+  }
+});
+
 test('cli: progresso do ux-audit vai para stderr e o stdout fica só com o resultado', (t) => {
   const dir = tmp(t);
   const cli = join(import.meta.dirname ?? dirname(new URL(import.meta.url).pathname), '../bin/agent-standards.mjs');

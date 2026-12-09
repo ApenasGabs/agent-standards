@@ -239,7 +239,8 @@ Use `overrides` para liberar cores no arquivo de tokens.
 Renderiza cada rota × tema × viewport (375×812, 768×1024, 1440×900 por padrão) e mede:
 
 - 🔴 overflow horizontal, exceção não tratada, rota que não carrega ou redireciona para o login, viewport não aplicada;
-- 🟡 alvos de toque abaixo de 44×44px (só em viewport touch), elemento interativo sem nome acessível, imagem sem `alt`, contraste abaixo de 4.5:1 (3:1 em texto grande) e `console.error`.
+- 🟡 alvos de toque abaixo de 44×44px e espaçamento `< 8px` entre alvos adjacentes (em viewport touch), inputs `< 16px` no mobile (zoom no iOS), elemento interativo sem nome acessível, imagem sem `alt`, `<html>` sem `lang`, contraste abaixo de 4.5:1 (3:1 em texto grande), cabeçalho `sticky`/`fixed` ocupando `> 35%` da viewport, containers com borda/sombra aninhados (*nested cards*), botões com microcopy genérica (`OK`, `Enviar`, `Confirmar`), controles desabilitados sem explicação e `console.error`;
+- 🧭 **Mapa Espacial de Controles (`signals.controlMap`)** gravado no `ux-report.json` (coordenadas, região, grupo visual, `aboveFold` e `inThumbZone`) + resumo no `UX_AUDIT.md`, pronto para análise de coesão funcional.
 
 Saída em `.ux-review/` (adicione ao `.gitignore`): `UX_AUDIT.md`, `ux-report.json` e um PNG por combinação. Configure na seção `ux` do `agent.config.json`:
 
@@ -294,7 +295,10 @@ Preview protegido da Vercel: defina `VERCEL_AUTOMATION_BYPASS_SECRET` e o audit 
 
 Com a seção `ux` no `agent.config.json` **da branch base**, toda mudança em arquivo de UI exige `ux-report.json` do mesmo commit. Sem ele (ou com relatório de outro commit) o status fica 🟡; achados 🔴 renderizados reprovam. Remover a seção `ux` na própria entrega não dispensa a auditoria.
 
-O que não é mensurável (hierarquia, slop visual, microcopy, estados, fluxo) fica com a skill [`skills/ux-reviewer`](skills/ux-reviewer/SKILL.md): um revisor independente que abre os screenshots e emite parecer binário, sem editar código.
+O que não é mensurável (hierarquia, slop visual, microcopy, estados, fluxo) fica com duas skills complementares apoiadas pela base modular [`standards/ux/`](standards/ux/index.md) (regras com IDs `UX-COH-*`, `UX-SPA-*`, `UX-GRP-*`, `UX-ACT-*`, `UX-FLW-*`, `UX-MOB-*`, `UX-A11Y-*`, `UX-STA-*`, `UX-COPY-*`):
+
+- **Gate binário de PR ([`skills/ux-reviewer`](skills/ux-reviewer/SKILL.md))**: revisor independente que abre os screenshots do diff e emite parecer Aprovado/Reprovado sem editar código.
+- **Modo Auditoria de Melhorias ([`skills/ux-auditor`](skills/ux-auditor/SKILL.md))**: protocolo em 4 fases para auditar aplicações e fluxos inteiros (cruzando `controlMap`, screenshots, abas/modais e os 6 estados), detectar quebras de **coesão funcional** (ex.: controles da mesma tarefa espalhados), poluição visual e falta de divulgação progressiva, e gerar um relatório priorizado na escala **0–3** pronto para virar issues.
 
 ---
 

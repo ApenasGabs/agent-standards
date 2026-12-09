@@ -3,7 +3,7 @@
  * o Playwright serializa a função, então nada de referências externas.
  * Só mede e devolve dados crus; a decisão fica em evaluate.mjs.
  */
-export const collectPageMetrics = ({ maxTexts = 400 } = {}) => {
+export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) => {
   const doc = document.documentElement;
 
   const describe = (el) => {
@@ -33,7 +33,8 @@ export const collectPageMetrics = ({ maxTexts = 400 } = {}) => {
     .slice(0, 3)
     .map(({ el, right }) => ({ selector: describe(el), right }));
 
-  const interactiveSelector = 'a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [tabindex]:not([tabindex="-1"])';
+  const interactiveSelector =
+    'a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="slider"], [role="switch"], [tabindex]:not([tabindex="-1"])';
   const interactive = [...document.querySelectorAll(interactiveSelector)].filter(isVisible);
 
   const targets = interactive.map((el) => {
@@ -50,17 +51,27 @@ export const collectPageMetrics = ({ maxTexts = 400 } = {}) => {
     if (aria && aria.trim()) return aria.trim();
     const labelledBy = el.getAttribute('aria-labelledby');
     if (labelledBy) {
-      const text = labelledBy.split(/\s+/).map((id) => document.getElementById(id)?.textContent || '').join(' ').trim();
+      const text = labelledBy
+        .split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent || '')
+        .join(' ')
+        .trim();
       if (text) return text;
     }
     if (el.labels && el.labels.length > 0) {
-      const text = [...el.labels].map((l) => l.textContent || '').join(' ').trim();
+      const text = [...el.labels]
+        .map((l) => l.textContent || '')
+        .join(' ')
+        .trim();
       if (text) return text;
     }
     const title = el.getAttribute('title');
     if (title && title.trim()) return title.trim();
     if (el.tagName === 'INPUT' && ['submit', 'button', 'reset'].includes(el.type) && el.value) return el.value;
-    const imgAlt = [...el.querySelectorAll('img[alt], svg title')].map((n) => n.getAttribute('alt') || n.textContent || '').join(' ').trim();
+    const imgAlt = [...el.querySelectorAll('img[alt], svg title')]
+      .map((n) => n.getAttribute('alt') || n.textContent || '')
+      .join(' ')
+      .trim();
     if (imgAlt) return imgAlt;
     if (!['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName)) return (el.innerText || el.textContent || '').trim();
     return '';
@@ -111,6 +122,153 @@ export const collectPageMetrics = ({ maxTexts = 400 } = {}) => {
     return `rgb(${Math.round(base.r)}, ${Math.round(base.g)}, ${Math.round(base.b)})`;
   };
 
+  const findRegion = (el) => {
+    const landmark = el.closest(
+      'header, nav, main, aside, footer, section, [role="banner"], [role="navigation"], [role="main"], [role="complementary"], [role="contentinfo"], [role="dialog"]'
+    );
+    const landmarkTag = landmark ? landmark.getAttribute('role') || landmark.tagName.toLowerCase() : 'body';
+    let position = null;
+    for (let node = el; node && node !== document.body; node = node.parentElement) {
+      const pos = getComputedStyle(node).position;
+      if (pos === 'fixed' || pos === 'sticky') {
+        position = pos;
+        break;
+      }
+    }
+    return { landmark: landmarkTag, position };
+  };
+
+  const getGroupId = (el) => {
+    let curr = el.parentElement;
+    for (let i = 0; i < 4 && curr && curr !== document.body; i++, curr = curr.parentElement) {
+      const st = getComputedStyle(curr);
+      const hasBorder = parseFloat(st.borderTopWidth) > 0 || parseFloat(st.borderBottomWidth) > 0;
+      const hasShadow = st.boxShadow && st.boxShadow !== 'none';
+      const hasRadius = parseFloat(st.borderTopLeftRadius) >= 6;
+      const bg = toRgba(st.backgroundColor);
+      if (hasBorder || hasShadow || (bg && bg.a > 0.1 && hasRadius)) return describe(curr);
+    }
+    return describe(el.parentElement || document.body);
+  };
+
+  // Mapa espacial-funcional de controles: alimenta a análise de coesão funcional e proximidade.
+  const controlMap = interactive.slice(0, maxControls).map((el) => {
+    const rect = el.getBoundingClientRect();
+    const st = getComputedStyle(el);
+    const visibleText = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 50);
+    const name = accessibleName(el).replace(/\s+/g, ' ').slice(0, 60);
+    const parentText = (el.parentElement?.textContent || '').trim();
+    const inline = el.tagName === 'A' && st.display === 'inline' && parentText.length > visibleText.length + 10;
+    const cx = Math.round(rect.left + rect.width / 2);
+    const cy = Math.round(rect.top + rect.height / 2);
+    return {
+      selector: describe(el),
+      role: el.getAttribute('role') || el.tagName.toLowerCase(),
+      type: el.getAttribute('type') || null,
+      accessibleName: name,
+      visibleText,
+      isIconOnly: Boolean(el.querySelector('svg') && !visibleText),
+      disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
+      hasReason: Boolean(el.getAttribute('aria-describedby') || el.getAttribute('title')),
+      bbox: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height), cx, cy },
+      inline,
+      aboveFold: rect.top < window.innerHeight && rect.bottom > 0,
+      inThumbZone: cy >= window.innerHeight * 0.5 && cy <= window.innerHeight,
+      region: findRegion(el),
+      group: getGroupId(el),
+      fontSize: parseFloat(st.fontSize),
+    };
+  });
+
+  // Pares de alvos interativos adjacentes com espaçamento abaixo de 8px.
+  const crampedTargets = [];
+  for (let i = 0; i < controlMap.length && crampedTargets.length < 30; i++) {
+    for (let j = i + 1; j < controlMap.length && crampedTargets.length < 30; j++) {
+      const a = controlMap[i];
+      const b = controlMap[j];
+      if (a.inline || b.inline) continue;
+      const ax2 = a.bbox.x + a.bbox.w;
+      const ay2 = a.bbox.y + a.bbox.h;
+      const bx2 = b.bbox.x + b.bbox.w;
+      const by2 = b.bbox.y + b.bbox.h;
+      const aContainsB = a.bbox.x <= b.bbox.x && a.bbox.y <= b.bbox.y && ax2 >= bx2 && ay2 >= by2;
+      const bContainsA = b.bbox.x <= a.bbox.x && b.bbox.y <= a.bbox.y && bx2 >= ax2 && by2 >= ay2;
+      if (aContainsB || bContainsA) continue;
+      const dx = Math.max(0, Math.max(a.bbox.x - bx2, b.bbox.x - ax2));
+      const dy = Math.max(0, Math.max(a.bbox.y - by2, b.bbox.y - ay2));
+      const gap = Math.round(Math.hypot(dx, dy));
+      if (gap < 8) {
+        crampedTargets.push({
+          a: a.accessibleName || a.selector,
+          b: b.accessibleName || b.selector,
+          selector: a.selector,
+          gap,
+        });
+      }
+    }
+  }
+
+  // Cabeçalho sticky/fixed ancorado no topo (detecta headers que espremem a viewport útil).
+  const stickyCandidates = [...document.body.querySelectorAll('header, [role="banner"], nav, div')]
+    .filter((el) => {
+      if (!isVisible(el)) return false;
+      const st = getComputedStyle(el);
+      if (st.position !== 'sticky' && st.position !== 'fixed') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.top <= 4 && rect.width >= window.innerWidth * 0.7 && rect.height > 0 && rect.height < window.innerHeight * 0.9;
+    })
+    .sort((a, b) => b.getBoundingClientRect().height - a.getBoundingClientRect().height);
+  const stickyHeader = stickyCandidates[0]
+    ? {
+        selector: describe(stickyCandidates[0]),
+        height: Math.round(stickyCandidates[0].getBoundingClientRect().height),
+        position: getComputedStyle(stickyCandidates[0]).position,
+      }
+    : null;
+
+  // Campos de texto/seleção visíveis (checa fontSize < 16px no mobile e ausência de label visível).
+  const inputs = [...document.querySelectorAll('input:not([type="hidden"]):not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]), select, textarea')]
+    .filter(isVisible)
+    .map((el) => ({
+      selector: describe(el),
+      type: el.getAttribute('type') || el.tagName.toLowerCase(),
+      placeholder: el.getAttribute('placeholder') || null,
+      hasVisibleLabel: Boolean(el.labels && [...el.labels].some(isVisible)),
+      fontSize: parseFloat(getComputedStyle(el).fontSize),
+    }));
+
+  // Cards com borda ou sombra aninhados (sinal de poluição visual / nested cards).
+  const isCardLike = (el) => {
+    if (!isVisible(el)) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 100 || rect.height < 50) return false;
+    const st = getComputedStyle(el);
+    const hasBorder =
+      ['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth'].every((k) => parseFloat(st[k]) >= 1) &&
+      (toRgba(st.borderTopColor)?.a ?? 0) > 0.05;
+    const hasShadow = Boolean(st.boxShadow && st.boxShadow !== 'none');
+    const hasRadius = parseFloat(st.borderTopLeftRadius) >= 6;
+    return hasRadius && (hasBorder || hasShadow);
+  };
+  const cardEls = [...document.body.querySelectorAll('div, section, article, aside')].filter(isCardLike);
+  const cardSet = new Set(cardEls);
+  const nestedCards = [];
+  for (const el of cardEls) {
+    let depth = 0;
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (cardSet.has(p)) depth++;
+    }
+    if (depth >= 1) nestedCards.push({ selector: describe(el), depth });
+  }
+
+  const genericButtons = controlMap
+    .filter((c) => (c.role === 'button' || c.role === 'link') && c.visibleText)
+    .map((c) => ({ selector: c.selector, text: c.visibleText }));
+
+  const disabledWithoutReason = controlMap
+    .filter((c) => c.disabled && !c.hasReason)
+    .map((c) => ({ selector: c.selector, label: c.accessibleName || c.visibleText || c.selector }));
+
   const texts = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const seen = new Set();
@@ -134,15 +292,25 @@ export const collectPageMetrics = ({ maxTexts = 400 } = {}) => {
   }
 
   return {
+    htmlLang: (doc.getAttribute('lang') || '').trim() || null,
     canvas: effectiveBackground(document.body),
     hasPasswordField: [...document.querySelectorAll('input[type="password"]')].some(isVisible),
     scrollWidth: doc.scrollWidth,
+    scrollHeight: doc.scrollHeight,
     innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
     widest,
     targets,
     unnamed,
     imagesWithoutAlt,
     texts,
+    controlMap,
+    crampedTargets,
+    stickyHeader,
+    inputs,
+    nestedCards: nestedCards.slice(0, 20),
+    genericButtons,
+    disabledWithoutReason: disabledWithoutReason.slice(0, 20),
   };
 };
 
