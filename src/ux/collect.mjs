@@ -216,7 +216,13 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
       const st = getComputedStyle(el);
       if (st.position !== 'sticky' && st.position !== 'fixed') return false;
       const rect = el.getBoundingClientRect();
-      return rect.top >= -4 && rect.top <= 4 && rect.width >= window.innerWidth * 0.7 && rect.height > 0 && rect.height < window.innerHeight * 0.9;
+      return (
+        rect.top >= -4 &&
+        rect.top <= 4 &&
+        (el.tagName === 'HEADER' || el.getAttribute('role') === 'banner' || rect.width >= window.innerWidth * 0.5) &&
+        rect.height > 0 &&
+        rect.height < window.innerHeight * 0.9
+      );
     })
     .sort((a, b) => b.getBoundingClientRect().height - a.getBoundingClientRect().height);
   const stickyHeader = stickyCandidates[0]
@@ -232,7 +238,7 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
     .filter(isVisible)
     .map((el) => ({
       selector: describe(el),
-      type: el.getAttribute('type') || el.tagName.toLowerCase(),
+      type: el.type || el.getAttribute('type') || el.tagName.toLowerCase(),
       placeholder: el.getAttribute('placeholder') || null,
       hasVisibleLabel: Boolean(el.labels && [...el.labels].some(isVisible)),
       fontSize: parseFloat(getComputedStyle(el).fontSize),
