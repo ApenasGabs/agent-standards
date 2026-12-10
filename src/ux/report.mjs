@@ -28,7 +28,11 @@ const renderSignalsSection = (matrix) => {
   if (withSignals.length === 0) return [];
   const rows = withSignals.map((m) => {
     const s = m.signals;
-    const sticky = s.stickyHeader ? `${s.stickyHeader.height}px (${Math.round((s.stickyHeader.height / m.viewport.height) * 100)}%)` : '—';
+    const sticky = s.stickyHeader
+      ? m.viewport?.height > 0
+        ? `${s.stickyHeader.height}px (${Math.round((s.stickyHeader.height / m.viewport.height) * 100)}%)`
+        : `${s.stickyHeader.height}px`
+      : '—';
     const regions = [...new Set((s.controlMap ?? []).map((c) => c.region?.landmark).filter(Boolean))].join(', ') || '—';
     return `| ${m.route} | ${m.theme} | ${m.viewport.width}×${m.viewport.height} | ${s.controlCount} (${s.aboveFoldControls} na dobra) | ${sticky} | ${s.nestedCardsCount} | ${regions} |`;
   });

@@ -275,18 +275,265 @@ test('audit e relatório: persiste signals/controlMap no JSON e renderiza seçã
   assert.match(md, /skills\/ux-auditor/);
 });
 
-test('base modular standards/ux e skill ux-auditor existem e todos os módulos do índice são válidos', () => {
+test('base modular standards/ux e skill ux-auditor existem e todos os módulos e IDs do índice são válidos', () => {
   const root = join(import.meta.dirname, '..');
   const indexPath = join(root, 'standards', 'ux', 'index.md');
   assert.ok(existsSync(indexPath), 'standards/ux/index.md deve existir');
   assert.ok(existsSync(join(root, 'skills', 'ux-auditor', 'SKILL.md')), 'skills/ux-auditor/SKILL.md deve existir');
   const indexContent = readFileSync(indexPath, 'utf-8');
-  const refs = [...indexContent.matchAll(/\]\((0\d-[a-z-]+\.md)\)/g)].map((m) => m[1]);
-  const uniqueRefs = [...new Set(refs)];
+  const rows = [...indexContent.matchAll(/^\|\s*`(UX-[A-Z0-9-]+)`\s*\|[^|]+\|[^|]+\|[^|]+\|\s*\[[^\]]+\]\((0\d-[a-z-]+\.md)\)\s*\|$/gm)];
+  const uniqueRefs = [...new Set(rows.map((m) => m[2]))];
   assert.equal(uniqueRefs.length, 6);
-  for (const file of uniqueRefs) {
-    assert.ok(existsSync(join(root, 'standards', 'ux', file)), `Módulo referenciado ausente: ${file}`);
+  const byFile = new Map();
+  for (const [, id, file] of rows) {
+    const filePath = join(root, 'standards', 'ux', file);
+    assert.ok(existsSync(filePath), `Módulo referenciado ausente: ${file}`);
+    if (!byFile.has(file)) byFile.set(file, readFileSync(filePath, 'utf-8'));
+    assert.match(byFile.get(file), new RegExp(`^## \`${id}\``, 'm'), `Regra ${id} listada no índice não encontrada em ${file}`);
   }
+});
+
+test('coletor: collectPageMetrics extrai controlMap, stickyHeader, genericButtons (a/button/input) e disabledWithoutReason', (t) => {
+  const makeEl = ({ tag, attrs = {}, text = '', rect, style = {}, parent = null, disabled = false, value = '', labels = [] }) => {
+    const classes = (attrs.class || '').split(/\s+/).filter(Boolean);
+    const el = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      id: attrs.id || '',
+      classList: classes,
+      textContent: text,
+      innerText: text,
+      disabled,
+      type: attrs.type || '',
+      value,
+      labels,
+      parentElement: parent,
+      children: [],
+      getAttribute: (k) => (k in attrs ? attrs[k] : null),
+      hasAttribute: (k) => k in attrs,
+      getBoundingClientRect: () => ({
+        left: rect.x,
+        top: rect.y,
+        width: rect.w,
+        height: rect.h,
+        right: rect.x + rect.w,
+        bottom: rect.y + rect.h,
+      }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      contains: (other) => {
+        for (let p = other; p; p = p.parentElement) if (p === el) return true;
+        return false;
+      },
+      closest: (sel) => {
+        const parts = sel.split(',').map((s) => s.trim());
+        for (let p = el; p; p = p.parentElement) {
+          for (const part of parts) {
+            if (part === '[role="dialog"]' && p.getAttribute('role') === 'dialog') return p;
+            if (part === '[aria-modal="true"]' && p.getAttribute('aria-modal') === 'true') return p;
+            if (part === p.tagName.toLowerCase()) return p;
+            if (part.startsWith('[role="') && part.endsWith('"]') && p.getAttribute('role') === part.slice(7, -2)) return p;
+          }
+        }
+        return null;
+      },
+      _style: {
+        visibility: 'visible',
+        display: 'block',
+        opacity: '1',
+        position: 'static',
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        backgroundImage: 'none',
+        color: 'rgb(17, 17, 17)',
+        fontSize: '16px',
+        fontWeight: '400',
+        borderTopWidth: '0px',
+        borderRightWidth: '0px',
+        borderBottomWidth: '0px',
+        borderLeftWidth: '0px',
+        borderTopColor: 'rgba(0, 0, 0, 0)',
+        borderTopLeftRadius: '0px',
+        boxShadow: 'none',
+        ...style,
+      },
+    };
+    if (parent) parent.children.push(el);
+    return el;
+  };
+
+  const body = makeEl({ tag: 'body', rect: { x: 0, y: 0, w: 375, h: 812 }, style: { backgroundColor: 'rgb(255, 255, 255)' } });
+  const header = makeEl({
+    tag: 'header',
+    attrs: { class: 'top-bar' },
+    rect: { x: 0, y: 0, w: 375, h: 320 },
+    style: { position: 'sticky', backgroundColor: 'rgb(255, 255, 255)' },
+    parent: body,
+  });
+  // Elemento fixed escondido acima da dobra e modal dialog NÃO devem vencer como stickyHeader.
+  const offscreenSticky = makeEl({
+    tag: 'div',
+    attrs: { class: 'offscreen' },
+    rect: { x: 0, y: -200, w: 375, h: 400 },
+    style: { position: 'fixed' },
+    parent: body,
+  });
+  const dialog = makeEl({
+    tag: 'div',
+    attrs: { role: 'dialog', class: 'modal' },
+    rect: { x: 0, y: 0, w: 375, h: 500 },
+    style: { position: 'fixed' },
+    parent: body,
+  });
+  const outerCard = makeEl({
+    tag: 'section',
+    attrs: { class: 'outer-card' },
+    rect: { x: 16, y: 340, w: 343, h: 300 },
+    style: {
+      borderTopWidth: '1px',
+      borderRightWidth: '1px',
+      borderBottomWidth: '1px',
+      borderLeftWidth: '1px',
+      borderTopColor: 'rgb(200, 200, 200)',
+      borderTopLeftRadius: '12px',
+    },
+    parent: body,
+  });
+  const innerCard = makeEl({
+    tag: 'div',
+    attrs: { class: 'inner-card' },
+    rect: { x: 24, y: 360, w: 320, h: 200 },
+    style: { boxShadow: '0 2px 8px rgba(0,0,0,0.1)', borderTopLeftRadius: '10px' },
+    parent: outerCard,
+  });
+  const btnOk = makeEl({ tag: 'button', attrs: { class: 'ok' }, text: 'OK', rect: { x: 30, y: 500, w: 80, h: 44 }, parent: innerCard });
+  const linkMore = makeEl({ tag: 'a', attrs: { href: '/detalhes', class: 'more' }, text: 'Saiba mais', rect: { x: 114, y: 500, w: 90, h: 44 }, parent: innerCard });
+  const submitInput = makeEl({
+    tag: 'input',
+    attrs: { type: 'submit', class: 'send' },
+    value: 'Enviar',
+    rect: { x: 220, y: 500, w: 80, h: 44 },
+    parent: innerCard,
+  });
+  const disabledBtnNoReason = makeEl({
+    tag: 'button',
+    attrs: { class: 'next' },
+    text: 'Continuar',
+    disabled: true,
+    rect: { x: 30, y: 560, w: 120, h: 44 },
+    parent: innerCard,
+  });
+  const disabledBtnWithReason = makeEl({
+    tag: 'button',
+    attrs: { class: 'finish', 'aria-describedby': 'hint-1' },
+    text: 'Concluir',
+    disabled: true,
+    rect: { x: 170, y: 560, w: 120, h: 44 },
+    parent: innerCard,
+  });
+  const disabledTextInput = makeEl({
+    tag: 'input',
+    attrs: { type: 'text', class: 'readonly-email', 'aria-label': 'E-mail' },
+    disabled: true,
+    rect: { x: 30, y: 400, w: 280, h: 44 },
+    style: { fontSize: '14px' },
+    parent: innerCard,
+  });
+
+  const allEls = [
+    header,
+    offscreenSticky,
+    dialog,
+    outerCard,
+    innerCard,
+    btnOk,
+    linkMore,
+    submitInput,
+    disabledBtnNoReason,
+    disabledBtnWithReason,
+    disabledTextInput,
+  ];
+  const interactiveEls = [btnOk, linkMore, submitInput, disabledBtnNoReason, disabledBtnWithReason, disabledTextInput];
+  const cardCandidates = [offscreenSticky, dialog, outerCard, innerCard];
+  const stickyPool = [header, offscreenSticky, dialog, innerCard];
+  const textInputs = [disabledTextInput];
+
+  const query = (sel) => {
+    if (sel === '*') return allEls;
+    if (sel === 'img') return [];
+    if (sel === 'input[type="password"]') return [];
+    if (sel === 'header, [role="banner"], nav, div') return stickyPool;
+    if (sel === 'div, section, article, aside') return cardCandidates;
+    if (sel.startsWith('a[href]')) return interactiveEls;
+    if (sel.startsWith('input:not([type="hidden"]):not([type="range"])')) return textInputs;
+    return [];
+  };
+  body.querySelectorAll = query;
+
+  const savedGlobals = {
+    document: globalThis.document,
+    window: globalThis.window,
+    getComputedStyle: globalThis.getComputedStyle,
+    NodeFilter: globalThis.NodeFilter,
+  };
+  t.after(() => {
+    for (const [k, v] of Object.entries(savedGlobals)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+  });
+
+  globalThis.NodeFilter = { SHOW_TEXT: 4 };
+  globalThis.window = { innerWidth: 375, innerHeight: 812 };
+  globalThis.getComputedStyle = (el) => el._style;
+  globalThis.document = {
+    documentElement: { scrollWidth: 375, scrollHeight: 900, getAttribute: (k) => (k === 'lang' ? 'pt-BR' : null) },
+    body,
+    querySelectorAll: query,
+    getElementById: () => null,
+    createElement: () => ({
+      getContext: () => {
+        let currentFill = 'rgba(0,0,0,0)';
+        return {
+          clearRect: () => {},
+          fillRect: () => {},
+          set fillStyle(v) {
+            currentFill = v;
+          },
+          getImageData: () => {
+            const m = String(currentFill).match(/rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,]+([\d.]+))?\)/);
+            if (!m) return { data: [0, 0, 0, 0] };
+            return { data: [Number(m[1]), Number(m[2]), Number(m[3]), Math.round((m[4] === undefined ? 1 : Number(m[4])) * 255)] };
+          },
+        };
+      },
+    }),
+    createTreeWalker: () => ({ nextNode: () => false }),
+  };
+
+  const m = collectPageMetrics();
+  assert.equal(m.htmlLang, 'pt-BR');
+  assert.equal(m.stickyHeader?.selector, 'header.top-bar');
+  assert.equal(m.stickyHeader?.height, 320);
+  assert.equal(m.controlMap.length, 6);
+  assert.equal(m.controlMap[0].inThumbZone, true);
+  assert.equal(m.controlMap[0].aboveFold, true);
+  assert.equal(m.controlMap[0].group, 'div.inner-card');
+  assert.equal(m.crampedTargets.length, 1);
+  assert.equal(m.crampedTargets[0].gap, 4);
+  assert.deepEqual(
+    m.genericButtons.map((b) => b.text),
+    ['OK', 'Saiba mais', 'Enviar', 'Continuar', 'Concluir']
+  );
+  assert.deepEqual(
+    m.disabledWithoutReason.map((d) => d.label),
+    ['Continuar']
+  );
+  assert.equal(m.inputs.length, 1);
+  assert.equal(m.inputs[0].fontSize, 14);
+  assert.deepEqual(
+    m.nestedCards.map((c) => c.selector),
+    ['div.inner-card']
+  );
 });
 
 test('cli: progresso do ux-audit vai para stderr e o stdout fica só com o resultado', (t) => {

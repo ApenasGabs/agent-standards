@@ -169,7 +169,7 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
       visibleText,
       isIconOnly: Boolean(el.querySelector('svg') && !visibleText),
       disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
-      hasReason: Boolean(el.getAttribute('aria-describedby') || el.getAttribute('title')),
+      hasReason: Boolean(el.getAttribute('aria-describedby') || el.getAttribute('aria-errormessage') || el.getAttribute('title')),
       bbox: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height), cx, cy },
       inline,
       aboveFold: rect.top < window.innerHeight && rect.bottom > 0,
@@ -212,10 +212,11 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
   const stickyCandidates = [...document.body.querySelectorAll('header, [role="banner"], nav, div')]
     .filter((el) => {
       if (!isVisible(el)) return false;
+      if (el.closest('[role="dialog"], [aria-modal="true"]')) return false;
       const st = getComputedStyle(el);
       if (st.position !== 'sticky' && st.position !== 'fixed') return false;
       const rect = el.getBoundingClientRect();
-      return rect.top <= 4 && rect.width >= window.innerWidth * 0.7 && rect.height > 0 && rect.height < window.innerHeight * 0.9;
+      return rect.top >= -4 && rect.top <= 4 && rect.width >= window.innerWidth * 0.7 && rect.height > 0 && rect.height < window.innerHeight * 0.9;
     })
     .sort((a, b) => b.getBoundingClientRect().height - a.getBoundingClientRect().height);
   const stickyHeader = stickyCandidates[0]
@@ -261,12 +262,15 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
     if (depth >= 1) nestedCards.push({ selector: describe(el), depth });
   }
 
+  const isButtonControl = (c) => c.role === 'button' || (c.role === 'input' && ['submit', 'button', 'reset'].includes(c.type));
+  const isButtonOrLink = (c) => isButtonControl(c) || c.role === 'link' || c.role === 'a';
+
   const genericButtons = controlMap
-    .filter((c) => (c.role === 'button' || c.role === 'link') && c.visibleText)
-    .map((c) => ({ selector: c.selector, text: c.visibleText }));
+    .filter((c) => isButtonOrLink(c) && (c.visibleText || (c.role === 'input' && c.accessibleName)))
+    .map((c) => ({ selector: c.selector, text: c.visibleText || c.accessibleName }));
 
   const disabledWithoutReason = controlMap
-    .filter((c) => c.disabled && !c.hasReason)
+    .filter((c) => isButtonControl(c) && c.disabled && !c.hasReason)
     .map((c) => ({ selector: c.selector, label: c.accessibleName || c.visibleText || c.selector }));
 
   const texts = [];

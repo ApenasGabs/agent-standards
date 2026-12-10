@@ -37,7 +37,7 @@ Base: Apple HIG, Material Design, WCAG 2.2 (AA), Mobile First (Luke Wroblewski).
 ---
 
 ## `UX-A11Y-01` — Nomes acessíveis e labels visíveis (nunca só placeholder)
-- **Método:** `determinístico` (`ux-accessible-name`, `ux-image-alt`, `inputsCheck`)
+- **Método:** `determinístico` (`ux-accessible-name`, `ux-image-alt`, `inputs.hasVisibleLabel`)
 - **Severidade padrão:** `2` (Maior)
 - **Critério de falha:**
   - Controle interativo (botão só com ícone, input, slider, link) sem nome acessível (`label`, `aria-label`, `aria-labelledby`, texto visível ou `title`).
