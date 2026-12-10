@@ -16,7 +16,8 @@ export const groupFindings = (matrix) => {
       if (f.severity === 'info') continue;
       const key = `${f.ruleId}|${f.selector ?? ''}|${f.description}`;
       const group = groups.get(key) ?? { ...f, where: [] };
-      group.where.push(where(m));
+      const loc = where(m);
+      if (!group.where.includes(loc)) group.where.push(loc);
       groups.set(key, group);
     }
   }
