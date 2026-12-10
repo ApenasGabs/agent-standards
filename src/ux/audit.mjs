@@ -236,6 +236,7 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
         controlCount: metrics.controlMap?.length ?? 0,
         aboveFoldControls: (metrics.controlMap ?? []).filter((c) => c.aboveFold).length,
         nestedCardsCount: metrics.nestedCards?.length ?? 0,
+        inputs: metrics.inputs ?? [],
         controlMap: metrics.controlMap ?? [],
       }
     : null;

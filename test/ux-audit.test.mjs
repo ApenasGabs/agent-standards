@@ -243,6 +243,7 @@ test('audit e relatório: persiste signals/controlMap no JSON e renderiza seçã
         htmlLang: 'pt-BR',
         stickyHeader: { selector: 'header.sticky', height: 420, position: 'sticky' },
         nestedCards: [{ selector: 'div.inner', depth: 1 }],
+        inputs: [{ selector: 'input.busca', type: 'text', placeholder: 'Buscar', hasVisibleLabel: false, fontSize: 16 }],
         controlMap: [
           {
             selector: 'button.pause',
@@ -268,6 +269,8 @@ test('audit e relatório: persiste signals/controlMap no JSON e renderiza seçã
   const saved = JSON.parse(readFileSync(join(dir, '.ux-review', 'ux-report.json'), 'utf-8'));
   assert.equal(saved.matrix[0].signals.controlCount, 1);
   assert.equal(saved.matrix[0].signals.aboveFoldControls, 1);
+  assert.equal(saved.matrix[0].signals.inputs.length, 1);
+  assert.equal(saved.matrix[0].signals.inputs[0].hasVisibleLabel, false);
   assert.equal(saved.matrix[0].signals.controlMap[0].accessibleName, 'Pausar');
   const md = readFileSync(join(dir, '.ux-review', 'UX_AUDIT.md'), 'utf-8');
   assert.match(md, /## Sinais de Auditoria \(Mapa de Controles\)/);
@@ -409,11 +412,43 @@ test('coletor: collectPageMetrics extrai controlMap, stickyHeader, genericButton
   const linkMore = makeEl({ tag: 'a', attrs: { href: '/detalhes', class: 'more' }, text: 'Saiba mais', rect: { x: 114, y: 500, w: 90, h: 44 }, parent: innerCard });
   const submitInput = makeEl({
     tag: 'input',
-    attrs: { type: 'submit', class: 'send' },
+    attrs: { type: 'SUBMIT', class: 'send' },
     value: 'Enviar',
     rect: { x: 220, y: 500, w: 80, h: 44 },
     parent: innerCard,
   });
+  const longLinkWrap = makeEl({
+    tag: 'div',
+    attrs: { class: 'link-wrap' },
+    text: 'Abrir documentação completa de arquitetura espacial e coesão funcional do projeto',
+    rect: { x: 30, y: 630, w: 300, h: 44 },
+    parent: innerCard,
+  });
+  const longStandaloneLink = makeEl({
+    tag: 'a',
+    attrs: { href: '/docs', class: 'long-link' },
+    text: 'Abrir documentação completa de arquitetura espacial e coesão funcional do projeto',
+    rect: { x: 30, y: 630, w: 300, h: 44 },
+    style: { display: 'inline' },
+    parent: longLinkWrap,
+  });
+  const fixedBar = makeEl({
+    tag: 'nav',
+    attrs: { class: 'bottom-nav' },
+    rect: { x: 0, y: 496, w: 375, h: 56 },
+    style: { position: 'fixed' },
+    parent: body,
+  });
+  // Botão em barra fixa sobreposto geometricamente a btnOk no <main> NÃO deve gerar crampedTarget.
+  const fixedNavBtn = makeEl({
+    tag: 'button',
+    attrs: { class: 'nav-home', 'aria-label': 'Início' },
+    text: 'Início',
+    rect: { x: 30, y: 500, w: 80, h: 44 },
+    parent: fixedBar,
+  });
+  fixedNavBtn.innerText = '';
+  fixedNavBtn.querySelector = (s) => (s === 'svg' ? {} : null);
   const disabledBtnNoReason = makeEl({
     tag: 'button',
     attrs: { class: 'next' },
@@ -448,11 +483,15 @@ test('coletor: collectPageMetrics extrai controlMap, stickyHeader, genericButton
     btnOk,
     linkMore,
     submitInput,
+    longLinkWrap,
+    longStandaloneLink,
+    fixedBar,
+    fixedNavBtn,
     disabledBtnNoReason,
     disabledBtnWithReason,
     disabledTextInput,
   ];
-  const interactiveEls = [btnOk, linkMore, submitInput, disabledBtnNoReason, disabledBtnWithReason, disabledTextInput];
+  const interactiveEls = [btnOk, linkMore, submitInput, longStandaloneLink, fixedNavBtn, disabledBtnNoReason, disabledBtnWithReason, disabledTextInput];
   const cardCandidates = [offscreenSticky, dialog, outerCard, innerCard];
   const stickyPool = [header, offscreenSticky, dialog, innerCard];
   const textInputs = [disabledTextInput];
@@ -514,15 +553,18 @@ test('coletor: collectPageMetrics extrai controlMap, stickyHeader, genericButton
   assert.equal(m.htmlLang, 'pt-BR');
   assert.equal(m.stickyHeader?.selector, 'header.top-bar');
   assert.equal(m.stickyHeader?.height, 320);
-  assert.equal(m.controlMap.length, 6);
+  assert.equal(m.controlMap.length, 8);
   assert.equal(m.controlMap[0].inThumbZone, true);
   assert.equal(m.controlMap[0].aboveFold, true);
   assert.equal(m.controlMap[0].group, 'div.inner-card');
-  assert.equal(m.crampedTargets.length, 1);
+  assert.equal(m.controlMap[2].type, 'submit');
+  assert.equal(m.controlMap[3].inline, false, 'link standalone longo não pode ser marcado como inline');
+  assert.equal(m.controlMap[4].isIconOnly, true, 'botão SVG com innerText vazio continua isIconOnly mesmo com textContent');
+  assert.equal(m.crampedTargets.length, 1, 'sobreposição entre barra fixed e conteúdo do main não deve gerar crampedTargets');
   assert.equal(m.crampedTargets[0].gap, 4);
   assert.deepEqual(
     m.genericButtons.map((b) => b.text),
-    ['OK', 'Saiba mais', 'Enviar', 'Continuar', 'Concluir']
+    ['OK', 'Saiba mais', 'Enviar', 'Abrir documentação completa de arquitetura espacia', 'Continuar', 'Concluir']
   );
   assert.deepEqual(
     m.disabledWithoutReason.map((d) => d.label),

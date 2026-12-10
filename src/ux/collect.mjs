@@ -67,7 +67,7 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
     }
     const title = el.getAttribute('title');
     if (title && title.trim()) return title.trim();
-    if (el.tagName === 'INPUT' && ['submit', 'button', 'reset'].includes(el.type) && el.value) return el.value;
+    if (el.tagName === 'INPUT' && ['submit', 'button', 'reset'].includes((el.type || '').toLowerCase()) && el.value) return el.value;
     const imgAlt = [...el.querySelectorAll('img[alt], svg title')]
       .map((n) => n.getAttribute('alt') || n.textContent || '')
       .join(' ')
@@ -155,16 +155,18 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
   const controlMap = interactive.slice(0, maxControls).map((el) => {
     const rect = el.getBoundingClientRect();
     const st = getComputedStyle(el);
-    const visibleText = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 50);
+    const rawVisible = typeof el.innerText === 'string' ? el.innerText : el.textContent || '';
+    const visibleText = rawVisible.trim().replace(/\s+/g, ' ').slice(0, 50);
+    const ownText = (el.textContent || '').trim();
     const name = accessibleName(el).replace(/\s+/g, ' ').slice(0, 60);
     const parentText = (el.parentElement?.textContent || '').trim();
-    const inline = el.tagName === 'A' && st.display === 'inline' && parentText.length > visibleText.length + 10;
+    const inline = el.tagName === 'A' && st.display === 'inline' && parentText.length > ownText.length + 10;
     const cx = Math.round(rect.left + rect.width / 2);
     const cy = Math.round(rect.top + rect.height / 2);
     return {
       selector: describe(el),
       role: el.getAttribute('role') || el.tagName.toLowerCase(),
-      type: el.getAttribute('type') || null,
+      type: (el.getAttribute('type') || '').toLowerCase() || null,
       accessibleName: name,
       visibleText,
       isIconOnly: Boolean(el.querySelector('svg') && !visibleText),
@@ -187,6 +189,8 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
       const a = controlMap[i];
       const b = controlMap[j];
       if (a.inline || b.inline) continue;
+      if (a.region.position !== b.region.position) continue;
+      if ((a.region.landmark === 'dialog') !== (b.region.landmark === 'dialog')) continue;
       const ax2 = a.bbox.x + a.bbox.w;
       const ay2 = a.bbox.y + a.bbox.h;
       const bx2 = b.bbox.x + b.bbox.w;
