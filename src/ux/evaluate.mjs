@@ -50,6 +50,7 @@ export const contrastRatio = (fg, bg) => {
 export const isLargeText = (fontSize, fontWeight) => fontSize >= 24 || (fontSize >= 18.66 && Number(fontWeight) >= 700);
 
 const MAX_PER_CHECK = 10;
+const GENERIC_CTA_RE = /^(ok|enviar|confirmar|clique aqui|saiba mais|submit|click here|learn more|send|confirm)$/i;
 
 const finding = (ruleId, severity, description, selector = null) => ({ ruleId, severity, description, selector });
 
@@ -61,8 +62,8 @@ const capped = (items, build) => {
 
 /**
  * @param {object} metrics resultado de collectPageMetrics
- * @param {{ width: number, touch: boolean }} viewport
- * @param {{ minTapTarget: number, minContrast: number }} thresholds
+ * @param {{ width: number, height?: number, touch: boolean }} viewport
+ * @param {{ minTapTarget: number, minContrast: number, maxStickyHeaderRatio?: number, minTouchGap?: number, minMobileInputFontSize?: number }} thresholds
  */
 export const evaluateMetrics = (metrics, viewport, thresholds) => {
   // Sem a viewport aplicada, todas as outras medidas descrevem outra tela.
@@ -88,6 +89,27 @@ export const evaluateMetrics = (metrics, viewport, thresholds) => {
     );
   }
 
+  if (metrics.htmlLang !== undefined && !metrics.htmlLang) {
+    out.push(finding('ux-html-lang', 'medium', 'Elemento <html> sem atributo `lang` declarado (ex.: `lang="pt-BR"`).', 'html'));
+  }
+
+  const maxStickyRatio = thresholds.maxStickyHeaderRatio ?? 0.35;
+  const viewHeight = metrics.innerHeight ?? viewport.height ?? 0;
+  if (metrics.stickyHeader && viewHeight > 0) {
+    const ratio = metrics.stickyHeader.height / viewHeight;
+    if (ratio > maxStickyRatio) {
+      const pct = Math.round(ratio * 100);
+      out.push(
+        finding(
+          'ux-sticky-header-height',
+          'medium',
+          `Cabeçalho ${metrics.stickyHeader.position} ocupa ${metrics.stickyHeader.height}px (${pct}% da viewport de ${viewHeight}px; máximo recomendado ${Math.round(maxStickyRatio * 100)}%).`,
+          metrics.stickyHeader.selector
+        )
+      );
+    }
+  }
+
   if (viewport.touch) {
     const small = (metrics.targets ?? []).filter((t) => !t.inline && (t.width < thresholds.minTapTarget || t.height < thresholds.minTapTarget));
     out.push(
@@ -97,6 +119,26 @@ export const evaluateMetrics = (metrics, viewport, thresholds) => {
           )
         : [])
     );
+
+    const minGap = thresholds.minTouchGap ?? 8;
+    const cramped = (metrics.crampedTargets ?? []).filter((p) => p.gap < minGap);
+    if (cramped.length > 0) {
+      out.push(
+        ...capped(cramped, (p) =>
+          finding('ux-cramped-targets', 'medium', `Alvos de toque próximos demais (${p.gap}px < ${minGap}px) entre "${p.a}" e "${p.b}".`, p.selector)
+        )
+      );
+    }
+
+    const minInputFont = thresholds.minMobileInputFontSize ?? 16;
+    const smallInputs = (metrics.inputs ?? []).filter((i) => typeof i.fontSize === 'number' && i.fontSize < minInputFont);
+    if (smallInputs.length > 0) {
+      out.push(
+        ...capped(smallInputs, (i) =>
+          finding('ux-input-zoom', 'medium', `Campo ${i.type} com font-size ${i.fontSize}px em viewport touch (mínimo ${minInputFont}px para evitar zoom automático no iOS).`, i.selector)
+        )
+      );
+    }
   }
 
   const unnamed = metrics.unnamed ?? [];
@@ -127,6 +169,34 @@ export const evaluateMetrics = (metrics, viewport, thresholds) => {
       )
     );
   }
+
+  const generic = (metrics.genericButtons ?? []).filter((b) => GENERIC_CTA_RE.test((b.text ?? '').trim()));
+  if (generic.length > 0) {
+    out.push(
+      ...capped(generic, (b) =>
+        finding('ux-generic-cta', 'medium', `Rótulo genérico "${b.text}" — prefira Verbo + Objeto indicando o resultado da ação.`, b.selector)
+      )
+    );
+  }
+
+  const disabled = metrics.disabledWithoutReason ?? [];
+  if (disabled.length > 0) {
+    out.push(
+      ...capped(disabled, (d) =>
+        finding('ux-disabled-without-reason', 'medium', `Controle desabilitado ("${d.label}") sem explicação associada (aria-describedby/title ou texto próximo).`, d.selector)
+      )
+    );
+  }
+
+  const nested = metrics.nestedCards ?? [];
+  if (nested.length > 0) {
+    out.push(
+      ...capped(nested, (c) =>
+        finding('ux-nested-cards', 'medium', `Container com borda/sombra aninhado (profundidade ${c.depth}) — avalie remover caixas redundantes (Boxless First).`, c.selector)
+      )
+    );
+  }
+
   return out;
 };
 

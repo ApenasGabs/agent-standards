@@ -228,7 +228,19 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
       selector: null,
     });
   }
-  return { route: route.path, theme: theme.name, viewport, screenshot: metrics ? file : null, canvas: metrics?.canvas ?? null, findings };
+  const signals = metrics
+    ? {
+        htmlLang: metrics.htmlLang ?? null,
+        scrollHeight: metrics.scrollHeight ?? null,
+        stickyHeader: metrics.stickyHeader ?? null,
+        controlCount: metrics.controlMap?.length ?? 0,
+        aboveFoldControls: (metrics.controlMap ?? []).filter((c) => c.aboveFold).length,
+        nestedCardsCount: metrics.nestedCards?.length ?? 0,
+        inputs: metrics.inputs ?? [],
+        controlMap: metrics.controlMap ?? [],
+      }
+    : null;
+  return { route: route.path, theme: theme.name, viewport, screenshot: metrics ? file : null, canvas: metrics?.canvas ?? null, signals, findings };
 };
 
 /**

@@ -16,11 +16,37 @@ export const groupFindings = (matrix) => {
       if (f.severity === 'info') continue;
       const key = `${f.ruleId}|${f.selector ?? ''}|${f.description}`;
       const group = groups.get(key) ?? { ...f, where: [] };
-      group.where.push(where(m));
+      const loc = where(m);
+      if (!group.where.includes(loc)) group.where.push(loc);
       groups.set(key, group);
     }
   }
   return [...groups.values()].sort((a, b) => (a.severity === b.severity ? b.where.length - a.where.length : a.severity === 'hard' ? -1 : 1));
+};
+
+const renderSignalsSection = (matrix) => {
+  const withSignals = matrix.filter((m) => m.signals && (m.signals.controlCount > 0 || m.signals.stickyHeader || m.signals.nestedCardsCount > 0));
+  if (withSignals.length === 0) return [];
+  const rows = withSignals.map((m) => {
+    const s = m.signals;
+    const sticky = s.stickyHeader
+      ? m.viewport?.height > 0
+        ? `${s.stickyHeader.height}px (${Math.round((s.stickyHeader.height / m.viewport.height) * 100)}%)`
+        : `${s.stickyHeader.height}px`
+      : '—';
+    const regions = [...new Set((s.controlMap ?? []).map((c) => c.region?.landmark).filter(Boolean))].join(', ') || '—';
+    return `| ${m.route} | ${m.theme} | ${m.viewport.width}×${m.viewport.height} | ${s.controlCount} (${s.aboveFoldControls} na dobra) | ${sticky} | ${s.nestedCardsCount} | ${regions} |`;
+  });
+  return [
+    '',
+    '## Sinais de Auditoria (Mapa de Controles)',
+    '',
+    '| Rota | Tema | Viewport | Controles | Topo Fixo | Nested Cards | Regiões |',
+    '|---|---|---|---|---|---|---|',
+    ...rows,
+    '',
+    '> O `controlMap` completo (coordenadas, grupos, rótulos e `inThumbZone`) está em `ux-report.json` para análise de coesão funcional pela skill `ux-auditor`.',
+  ];
 };
 
 export const renderUxAudit = (r) => {
@@ -49,9 +75,10 @@ export const renderUxAudit = (r) => {
     '## Achados',
     '',
     groups.length > 0 ? groups.join('\n') : 'Nenhum achado mecânico.',
+    ...renderSignalsSection(r.matrix),
     '',
-    '> Esta auditoria cobre o que é mensurável. Hierarquia, estética genérica (slop), microcopy e fluxo',
-    '> ficam com o revisor de UX, que deve abrir os screenshots acima antes do parecer (skill `ux-reviewer`).',
+    '> Esta auditoria cobre o que é mensurável. Para gate de PR use `skills/ux-reviewer`;',
+    '> para auditoria exploratória de melhorias (coesão funcional, agrupamento, fluxos e estados) use `skills/ux-auditor`.',
     '',
   ].join('\n');
 };
