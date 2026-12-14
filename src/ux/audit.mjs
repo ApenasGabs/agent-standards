@@ -6,6 +6,7 @@ import process from 'node:process';
 import { collectPageMetrics, findLoginForm, passwordFieldGone } from './collect.mjs';
 import { AUTO_LOGIN_ENV, resolveBrowserEndpoint } from './config.mjs';
 import { evaluateMetrics, evaluateRuntime, markThemesNotApplied, summarize } from './evaluate.mjs';
+import { generateProductGuide } from './guide.mjs';
 import { renderUxAudit } from './report.mjs';
 
 export class UxAuditError extends Error {}
@@ -231,6 +232,10 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
   const signals = metrics
     ? {
         htmlLang: metrics.htmlLang ?? null,
+        pageTitle: metrics.pageTitle ?? null,
+        heading: metrics.heading ?? null,
+        metaDescription: metrics.metaDescription ?? null,
+        leadText: metrics.leadText ?? null,
         scrollHeight: metrics.scrollHeight ?? null,
         stickyHeader: metrics.stickyHeader ?? null,
         controlCount: metrics.controlMap?.length ?? 0,
@@ -333,5 +338,11 @@ export const runUxAudit = async ({ target, config, env = process.env, local = fa
   const markdownPath = join(outDir, UX_MARKDOWN_FILE);
   writeFileSync(reportPath, `${JSON.stringify(result, null, 2)}\n`, 'utf-8');
   writeFileSync(markdownPath, renderUxAudit(result), 'utf-8');
-  return { ...result, reportPath: relative(targetDir, reportPath), markdownPath: relative(targetDir, markdownPath) };
+  const guide = config.guide?.enabled ? generateProductGuide({ targetDir, auditOutDir: outDir, config, result }) : null;
+  return {
+    ...result,
+    reportPath: relative(targetDir, reportPath),
+    markdownPath: relative(targetDir, markdownPath),
+    ...(guide ? { guide } : {}),
+  };
 };

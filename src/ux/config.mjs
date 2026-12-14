@@ -18,6 +18,7 @@
  * }
  */
 
+import { isAbsolute, normalize } from 'node:path';
 import process from 'node:process';
 
 export class UxConfigError extends Error {}
@@ -41,14 +42,24 @@ export const GENERIC_THEMES = [
 /** Credenciais do login automático: mesmos nomes em todo repositório. */
 export const AUTO_LOGIN_ENV = { email: 'UX_AUDIT_EMAIL', password: 'UX_AUDIT_PASSWORD' };
 
+export const DEFAULT_GUIDE_OUT = 'docs/guide';
+export const DEFAULT_GUIDE_SPLIT = 6;
+
 const isPlainObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStringMap = (v) => isPlainObject(v) && Object.values(v).every((x) => typeof x === 'string');
 
 const normalizeRoute = (route, i) => {
-  if (typeof route === 'string' && route) return { path: route, waitFor: null };
+  if (typeof route === 'string' && route) return { path: route, waitFor: null, title: null, description: null };
   if (isPlainObject(route) && typeof route.path === 'string' && route.path) {
     if (route.waitFor !== undefined && typeof route.waitFor !== 'string') throw new UxConfigError(`ux.routes[${i}].waitFor deve ser um seletor.`);
-    return { path: route.path, waitFor: route.waitFor ?? null };
+    if (route.title !== undefined && typeof route.title !== 'string') throw new UxConfigError(`ux.routes[${i}].title deve ser um texto.`);
+    if (route.description !== undefined && typeof route.description !== 'string') throw new UxConfigError(`ux.routes[${i}].description deve ser um texto.`);
+    return {
+      path: route.path,
+      waitFor: route.waitFor ?? null,
+      title: route.title?.trim() || null,
+      description: route.description?.trim() || null,
+    };
   }
   throw new UxConfigError(`ux.routes[${i}] deve ser um caminho ("/lista") ou { "path": "/lista" }.`);
 };
@@ -92,6 +103,38 @@ const normalizeLogin = (login) => {
   return { auto: false, path: login.path, fields: login.fields, submit: login.submit, waitFor: typeof login.waitFor === 'string' ? login.waitFor : null };
 };
 
+const normalizeGuide = (guide, cli = {}) => {
+  if (guide !== undefined && guide !== null && typeof guide !== 'boolean' && !isPlainObject(guide)) {
+    throw new UxConfigError('ux.guide deve ser booleano ou um objeto ({ outDir, title, splitAfter }).');
+  }
+  const cfg = isPlainObject(guide) ? guide : {};
+  const hasCliGuideOption = cli.guideOut !== undefined || cli.guideTitle !== undefined || cli.guideSplit !== undefined;
+  const enabled = Boolean(cli.guide ?? (hasCliGuideOption ? true : typeof guide === 'boolean' ? guide : cfg.enabled ?? false));
+  const outDir = cli.guideOut ?? cfg.outDir ?? DEFAULT_GUIDE_OUT;
+  if (typeof outDir !== 'string' || !outDir.trim()) {
+    throw new UxConfigError('ux.guide.outDir (--guide-out) deve ser um caminho de diretório válido.');
+  }
+  const cleanOutDir = outDir.trim();
+  const normalizedOutDir = normalize(cleanOutDir);
+  if (isAbsolute(cleanOutDir) || normalizedOutDir === '..' || normalizedOutDir.startsWith('../') || normalizedOutDir.startsWith('..\\')) {
+    throw new UxConfigError('ux.guide.outDir (--guide-out) deve ser um caminho relativo dentro do repositório.');
+  }
+  const title = cli.guideTitle ?? cfg.title ?? null;
+  if (title !== null && typeof title !== 'string') {
+    throw new UxConfigError('ux.guide.title (--guide-title) deve ser um texto.');
+  }
+  const rawSplit = cli.guideSplit !== undefined ? Number(cli.guideSplit) : cfg.splitAfter ?? DEFAULT_GUIDE_SPLIT;
+  if (!Number.isInteger(rawSplit) || rawSplit < 1) {
+    throw new UxConfigError('ux.guide.splitAfter (--guide-split) deve ser um número inteiro maior ou igual a 1.');
+  }
+  return {
+    enabled,
+    outDir: cleanOutDir,
+    title: title ? title.trim() : null,
+    splitAfter: rawSplit,
+  };
+};
+
 /**
  * @param {object|null} section seção `ux` do agent.config.json
  * @param {object} cli overrides vindos da linha de comando
@@ -125,6 +168,7 @@ export const resolveAuditConfig = (section, cli = {}) => {
     login: normalizeLogin(ux.login),
     thresholds: { minTapTarget, minContrast },
     outDir: cli.out ?? ux.outDir ?? '.ux-review',
+    guide: normalizeGuide(ux.guide, cli),
   };
 };
 

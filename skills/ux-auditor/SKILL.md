@@ -90,6 +90,18 @@ Classifique cada achado com **evidência verificável** e entregue exatamente ne
 ...
 ```
 
+## Modo Guia do Produto (`--guide`)
+
+Quando o objetivo for publicar um **manual de uso no GitHub** (sem dados técnicos de auditoria):
+
+1. Execute o `ux-audit` com a flag `--guide`:
+   ```bash
+   npx @apenasgabs/agent-standards ux-audit --url <URL> --routes /,/estoque --guide
+   ```
+   - Gera `docs/guide/README.md` + `docs/guide/assets/*.png` com caminhos relativos prontos para commit/PR no GitHub (`<picture>` claro/escuro automático e `<details>` para viewports secundários).
+   - Até `6` funcionalidades (`--guide-split`) gera **arquivo único**; acima disso, quebra automaticamente em `README.md` (índice) + `features/<slug>.md`.
+2. **Enriquecimento semântico (opcional):** com base nos screenshots e no fluxo da aplicação, você pode refinar as descrições e a seção **Como usar** em linguagem natural de produto, **preservando todos os caminhos relativos de imagem e nunca incluindo dados técnicos** (sem seletores CSS, `ruleId`, severidades, erros de console ou hashes).
+
 ## Quando usar `ux-auditor` vs. `ux-reviewer`
 
 | Situação | Skill |

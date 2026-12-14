@@ -1,0 +1,482 @@
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { UxConfigError } from './config.mjs';
+
+export const GUIDE_INDEX_FILE = 'README.md';
+export const GUIDE_ASSETS_DIR = 'assets';
+export const GUIDE_FEATURES_DIR = 'features';
+
+const GLOBAL_LANDMARKS = new Set(['banner', 'navigation', 'contentinfo']);
+const VIEWPORT_LABEL = { desktop: 'Desktop', tablet: 'Tablet', mobile: 'Mobile' };
+const INPUT_TYPE_LABEL = {
+  email: 'E-mail',
+  password: 'Senha',
+  search: 'Busca',
+  tel: 'Telefone',
+  url: 'Endereço (URL)',
+  number: 'Número',
+  date: 'Data',
+  time: 'Horário',
+  select: 'Seleção',
+  textarea: 'Texto',
+  text: 'Texto',
+};
+
+const toSlug = (text, fallback = 'inicio') => {
+  const normalized = String(text ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/^\/+|\/+$/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return normalized || fallback;
+};
+
+/** Segue a regra de âncoras do GitHub Flavored Markdown (preserva letras acentuadas Unicode). */
+const toGithubAnchor = (text, fallback = 'inicio') => {
+  const normalized = String(text ?? '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .trim()
+    .replace(/\s+/g, '-');
+  return normalized || fallback;
+};
+
+const humanizePath = (routePath) => {
+  const clean = String(routePath ?? '').replace(/^\/+|\/+$/g, '');
+  if (!clean) return 'Início';
+  const last = clean.split('/').filter(Boolean).pop() ?? clean;
+  return last
+    .replace(/[-_]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
+const humanizePackageName = (raw) => {
+  if (!raw || typeof raw !== 'string') return null;
+  const withoutScope = raw.replace(/^@[^/]+\//, '').trim();
+  if (!withoutScope) return null;
+  return withoutScope
+    .replace(/[-_]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
+const escapeHtmlAttr = (text) => String(text ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+const escapeMd = (text) =>
+  String(text ?? '')
+    .replace(/[\\|[\]<>]/g, (ch) => `\\${ch}`)
+    .replace(/\r?\n+/g, ' ')
+    .trim();
+
+const looksTechnical = (text) => {
+  if (!text) return true;
+  const trimmed = text.trim();
+  if (trimmed.length < 2 || trimmed.length > 80) return true;
+  if (/^[#.[][\w-]+/.test(trimmed)) return true;
+  if (/^(div|span|button|input|a|nav|header|footer|section|main)(\.|#|\[)/i.test(trimmed)) return true;
+  if (/https?:\/\//i.test(trimmed)) return true;
+  return false;
+};
+
+const cleanHumanLabel = (text) => {
+  if (typeof text !== 'string') return null;
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  return looksTechnical(normalized) ? null : normalized;
+};
+
+const inferAppTitle = (targetDir, guideTitle, matrix) => {
+  if (guideTitle) return guideTitle;
+  const pkgPath = join(targetDir, 'package.json');
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
+      const fromPkg = humanizePackageName(pkg?.name);
+      if (fromPkg) return fromPkg;
+    } catch {
+      // package.json inválido ou ilegível: segue para os próximos fallbacks.
+    }
+  }
+  const firstTitle = matrix.find((m) => m.signals?.pageTitle)?.signals?.pageTitle;
+  if (firstTitle) {
+    const parts = firstTitle.split(/\s+[|\-–—·]\s+/).map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 1) return parts[parts.length - 1];
+    return firstTitle;
+  }
+  return 'Aplicação';
+};
+
+const inferFeatureTitle = (routeConfig, entries, appTitle) => {
+  if (routeConfig?.title) return routeConfig.title;
+  const heading = entries.find((e) => cleanHumanLabel(e.signals?.heading))?.signals?.heading;
+  if (heading) return heading.trim();
+  const pageTitle = entries.find((e) => e.signals?.pageTitle)?.signals?.pageTitle;
+  if (pageTitle) {
+    const parts = pageTitle.split(/\s+[|\-–—·]\s+/).map((p) => p.trim()).filter(Boolean);
+    const appLower = appTitle.toLowerCase();
+    let stripped = parts[0];
+    if (parts.length > 1) {
+      if (parts[parts.length - 1].toLowerCase() === appLower) stripped = parts[0];
+      else if (parts[0].toLowerCase() === appLower) stripped = parts[parts.length - 1];
+    }
+    if (cleanHumanLabel(stripped) && stripped.toLowerCase() !== appLower) return stripped;
+  }
+  return humanizePath(routeConfig?.path ?? entries[0]?.route ?? '/');
+};
+
+const inferFeatureDescription = (routeConfig, entries, title) => {
+  if (routeConfig?.description) return routeConfig.description;
+  const meta = entries.find((e) => e.signals?.metaDescription)?.signals?.metaDescription;
+  if (meta) return meta;
+  const lead = entries.find((e) => e.signals?.leadText)?.signals?.leadText;
+  if (lead) return lead;
+  return `Funcionalidade **${title}** da aplicação.`;
+};
+
+const isThemeApplied = (entry) => !(entry.findings ?? []).some((f) => f.ruleId === 'ux-theme-not-applied');
+
+const viewportName = (vp) => vp?.name || `${vp?.width ?? 0}x${vp?.height ?? 0}`;
+
+const viewportDisplayLabel = (vp) => {
+  const name = viewportName(vp);
+  return VIEWPORT_LABEL[name.toLowerCase()] ?? `${vp.width}×${vp.height}`;
+};
+
+const copyAsset = (auditOutDir, assetsDir, sourceFile, targetFile) => {
+  if (!sourceFile) return null;
+  const srcPath = join(auditOutDir, sourceFile);
+  if (!existsSync(srcPath)) return null;
+  copyFileSync(srcPath, join(assetsDir, targetFile));
+  return targetFile;
+};
+
+const buildVisualsForRoute = ({ entries, routeSlug, auditOutDir, assetsDir }) => {
+  const byViewport = new Map();
+  for (const entry of entries) {
+    if (!entry.screenshot) continue;
+    const srcPath = join(auditOutDir, entry.screenshot);
+    if (!existsSync(srcPath)) continue;
+    const vpKey = viewportName(entry.viewport);
+    const group = byViewport.get(vpKey) ?? { viewport: entry.viewport, candidates: [] };
+    group.candidates.push({
+      name: entry.theme,
+      sourceFile: entry.screenshot,
+      assetName: `${routeSlug}-${toSlug(vpKey, 'screen')}-${toSlug(entry.theme, 'default')}.png`,
+      applied: isThemeApplied(entry),
+    });
+    byViewport.set(vpKey, group);
+  }
+  const groups = [];
+  for (const group of byViewport.values()) {
+    const light = group.candidates.find((t) => t.name.toLowerCase() === 'light');
+    const dark = group.candidates.find((t) => t.name.toLowerCase() === 'dark');
+    const selected = light?.applied && dark?.applied ? [light, dark] : [light ?? group.candidates[0]].filter(Boolean);
+    const themes = [];
+    for (const item of selected) {
+      const copied = copyAsset(auditOutDir, assetsDir, item.sourceFile, item.assetName);
+      if (copied) themes.push({ name: item.name, file: copied, applied: item.applied });
+    }
+    if (themes.length > 0) groups.push({ viewport: group.viewport, themes });
+  }
+  return groups.sort((a, b) => (b.viewport?.width ?? 0) - (a.viewport?.width ?? 0));
+};
+
+const renderVisualBlock = (group, featureTitle, assetPrefix) => {
+  const label = viewportDisplayLabel(group.viewport);
+  const alt = `${featureTitle} (${label})`;
+  const light = group.themes.find((t) => t.name.toLowerCase() === 'light' && t.applied);
+  const dark = group.themes.find((t) => t.name.toLowerCase() === 'dark' && t.applied);
+  if (light && dark) {
+    const darkSrc = `${assetPrefix}/${dark.file}`;
+    const lightSrc = `${assetPrefix}/${light.file}`;
+    return [
+      '<picture>',
+      `  <source media="(prefers-color-scheme: dark)" srcset="${escapeHtmlAttr(darkSrc)}">`,
+      `  <source media="(prefers-color-scheme: light)" srcset="${escapeHtmlAttr(lightSrc)}">`,
+      `  <img alt="${escapeHtmlAttr(alt)}" src="${escapeHtmlAttr(lightSrc)}">`,
+      '</picture>',
+    ].join('\n');
+  }
+  const chosen = light ?? group.themes[0];
+  return `![${escapeMd(alt)}](${assetPrefix}/${chosen.file})`;
+};
+
+const dedupeStrings = (list) => {
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const key = item.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+};
+
+const extractGlobalNavigation = (routeGroups) => {
+  if (routeGroups.length < 2) return new Map();
+  const counts = new Map();
+  for (const group of routeGroups) {
+    const seenInRoute = new Set();
+    for (const entry of group.entries) {
+      for (const ctrl of entry.signals?.controlMap ?? []) {
+        if (!GLOBAL_LANDMARKS.has(ctrl.region?.landmark)) continue;
+        const label = cleanHumanLabel(ctrl.visibleText || ctrl.accessibleName);
+        if (!label) continue;
+        const key = label.toLowerCase();
+        if (seenInRoute.has(key)) continue;
+        seenInRoute.add(key);
+        const cur = counts.get(key) ?? { label, count: 0 };
+        cur.count += 1;
+        counts.set(key, cur);
+      }
+    }
+  }
+  const globalItems = new Map();
+  for (const [key, value] of counts.entries()) {
+    if (value.count >= 2) globalItems.set(key, value.label);
+  }
+  return globalItems;
+};
+
+const extractRouteDetails = (entries, globalNavKeys) => {
+  const primaryEntry =
+    [...entries].sort((a, b) => (b.viewport?.width ?? 0) - (a.viewport?.width ?? 0)).find((e) => e.signals) ?? entries[0];
+  const signals = primaryEntry?.signals;
+  if (!signals) return { actions: [], inputs: [] };
+
+  const rawActions = [];
+  for (const ctrl of signals.controlMap ?? []) {
+    if (ctrl.disabled) continue;
+    const label = cleanHumanLabel(ctrl.visibleText || ctrl.accessibleName);
+    if (!label) continue;
+    if (GLOBAL_LANDMARKS.has(ctrl.region?.landmark) && globalNavKeys.has(label.toLowerCase())) continue;
+    if (ctrl.role === 'input' && !['submit', 'button', 'reset'].includes(ctrl.type)) continue;
+    rawActions.push(label);
+  }
+
+  const rawInputs = [];
+  for (const input of signals.inputs ?? []) {
+    const label = cleanHumanLabel(input.label) || cleanHumanLabel(input.placeholder);
+    if (!label) continue;
+    const typeLabel = INPUT_TYPE_LABEL[String(input.type ?? '').toLowerCase()] ?? null;
+    rawInputs.push({ label, typeLabel });
+  }
+
+  const actions = dedupeStrings(rawActions).slice(0, 12);
+  const seenInputs = new Set();
+  const inputs = [];
+  for (const item of rawInputs) {
+    const key = item.label.toLowerCase();
+    if (seenInputs.has(key)) continue;
+    seenInputs.add(key);
+    inputs.push(item);
+  }
+  return { actions, inputs: inputs.slice(0, 12) };
+};
+
+const buildHowToUseSteps = (feature) => {
+  const steps = [`Acesse **${feature.title}** pelo menu da aplicação.`];
+  if (feature.inputs.length > 0) {
+    const sample = feature.inputs
+      .slice(0, 3)
+      .map((i) => `**${i.label}**`)
+      .join(', ');
+    steps.push(`Preencha ou ajuste os campos disponíveis (${sample}${feature.inputs.length > 3 ? ', entre outros' : ''}).`);
+  }
+  if (feature.actions.length > 0) {
+    const sample = feature.actions
+      .slice(0, 3)
+      .map((a) => `**${a}**`)
+      .join(', ');
+    steps.push(`Use as ações da tela (${sample}${feature.actions.length > 3 ? ', entre outras' : ''}) para concluir sua tarefa.`);
+  } else {
+    steps.push(`Acompanhe as informações exibidas diretamente na tela.`);
+  }
+  return steps;
+};
+
+const renderFeatureSection = (feature, { headingLevel, assetPrefix, includeBackLink }) => {
+  const h = '#'.repeat(headingLevel);
+  const sub = '#'.repeat(headingLevel + 1);
+  const lines = [];
+  if (includeBackLink) lines.push(`[← Voltar ao índice](../${GUIDE_INDEX_FILE})`, '');
+  lines.push(`${h} ${feature.title}`, '', feature.description, '');
+
+  if (feature.visuals.length > 0) {
+    const [primary, ...secondary] = feature.visuals;
+    lines.push(renderVisualBlock(primary, feature.title, assetPrefix), '');
+    if (secondary.length > 0) {
+      const labels = secondary.map((v) => viewportDisplayLabel(v.viewport)).join(', ');
+      lines.push('<details>', `<summary>Ver visualização em ${escapeHtmlAttr(labels)}</summary>`, '');
+      for (const group of secondary) {
+        lines.push(`**${viewportDisplayLabel(group.viewport)}**`, '', renderVisualBlock(group, feature.title, assetPrefix), '');
+      }
+      lines.push('</details>', '');
+    }
+  }
+
+  lines.push(`${sub} Como usar`, '');
+  for (const [idx, step] of buildHowToUseSteps(feature).entries()) {
+    lines.push(`${idx + 1}. ${step}`);
+  }
+  lines.push('');
+
+  if (feature.inputs.length > 0) {
+    lines.push(`${sub} Campos disponíveis`, '');
+    for (const input of feature.inputs) {
+      lines.push(input.typeLabel ? `- **${input.label}** (${input.typeLabel})` : `- **${input.label}**`);
+    }
+    lines.push('');
+  }
+
+  if (feature.actions.length > 0) {
+    lines.push(`${sub} Ações nesta tela`, '');
+    for (const action of feature.actions) {
+      lines.push(`- **${action}**`);
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n').trimEnd() + '\n';
+};
+
+const renderSingleFileGuide = ({ appTitle, globalNav, features }) => {
+  const lines = [
+    `# Guia de Uso — ${appTitle}`,
+    '',
+    `Manual visual das funcionalidades de **${appTitle}**, mostrando cada tela e como utilizá-la no dia a dia.`,
+    '',
+    '## Funcionalidades',
+    '',
+    ...features.map((f) => `- [${escapeMd(f.title)}](#${f.anchor})`),
+    '',
+  ];
+  if (globalNav.length > 0) {
+    lines.push('## Navegação principal', '', `Disponível em toda a aplicação: ${globalNav.map((n) => `**${n}**`).join(' · ')}.`, '');
+  }
+  for (const feature of features) {
+    lines.push('---', '', renderFeatureSection(feature, { headingLevel: 2, assetPrefix: `./${GUIDE_ASSETS_DIR}`, includeBackLink: false }).trimEnd(), '');
+  }
+  return lines.join('\n').trimEnd() + '\n';
+};
+
+const renderSplitIndexGuide = ({ appTitle, globalNav, features }) => {
+  const lines = [
+    `# Guia de Uso — ${appTitle}`,
+    '',
+    `Manual visual das funcionalidades de **${appTitle}**. Escolha uma funcionalidade abaixo para ver as telas e o passo a passo de uso.`,
+    '',
+  ];
+  if (globalNav.length > 0) {
+    lines.push('## Navegação principal', '', `Disponível em toda a aplicação: ${globalNav.map((n) => `**${n}**`).join(' · ')}.`, '');
+  }
+  lines.push(
+    '## Funcionalidades',
+    '',
+    '| Funcionalidade | O que você faz aqui |',
+    '|---|---|',
+    ...features.map((f) => `| [${escapeMd(f.title)}](./${GUIDE_FEATURES_DIR}/${f.slug}.md) | ${escapeMd(f.description)} |`),
+    ''
+  );
+  return lines.join('\n').trimEnd() + '\n';
+};
+
+/**
+ * Gera um guia/manual do produto pronto para versionar no GitHub a partir do resultado do ux-audit.
+ * Não inclui dados técnicos de auditoria (seletores, ruleIds, métricas, erros ou hashes).
+ *
+ * @param {{ targetDir: string, auditOutDir: string, config: object, result: { matrix: object[] } }} params
+ */
+export const generateProductGuide = ({ targetDir, auditOutDir, config, result }) => {
+  const rootDir = resolve(targetDir);
+  const guideDir = resolve(rootDir, config.guide.outDir);
+  const relGuide = relative(rootDir, guideDir);
+  if (relGuide.startsWith('..') || isAbsolute(relGuide)) {
+    throw new UxConfigError('ux.guide.outDir (--guide-out) deve permanecer dentro do repositório alvo.');
+  }
+  const assetsDir = join(guideDir, GUIDE_ASSETS_DIR);
+  mkdirSync(assetsDir, { recursive: true });
+
+  const appTitle = inferAppTitle(targetDir, config.guide.title, result.matrix);
+  const routeConfigByPath = new Map(config.routes.map((r) => [r.path, r]));
+
+  const orderedPaths = [];
+  for (const r of config.routes) if (!orderedPaths.includes(r.path)) orderedPaths.push(r.path);
+  for (const m of result.matrix) if (!orderedPaths.includes(m.route)) orderedPaths.push(m.route);
+
+  const routeGroups = orderedPaths
+    .map((path) => ({
+      path,
+      routeConfig: routeConfigByPath.get(path) ?? { path, title: null, description: null },
+      entries: result.matrix.filter((m) => m.route === path),
+    }))
+    .filter((g) => g.entries.length > 0);
+
+  const globalNavMap = extractGlobalNavigation(routeGroups);
+  const globalNavKeys = new Set(globalNavMap.keys());
+  const globalNav = [...globalNavMap.values()];
+
+  const usedSlugs = new Set();
+  const uniqueSlug = (base) => {
+    let candidate = base;
+    let i = 2;
+    while (usedSlugs.has(candidate)) {
+      candidate = `${base}-${i}`;
+      i += 1;
+    }
+    usedSlugs.add(candidate);
+    return candidate;
+  };
+
+  const usedAnchors = new Map();
+  const uniqueGithubAnchor = (base) => {
+    const count = usedAnchors.get(base) ?? 0;
+    usedAnchors.set(base, count + 1);
+    return count === 0 ? base : `${base}-${count}`;
+  };
+
+  const features = routeGroups.map((group) => {
+    const title = inferFeatureTitle(group.routeConfig, group.entries, appTitle);
+    const baseSlug = toSlug(group.path === '/' ? 'inicio' : group.path, 'inicio');
+    const slug = uniqueSlug(baseSlug);
+    const anchor = uniqueGithubAnchor(toGithubAnchor(title, slug));
+    const description = inferFeatureDescription(group.routeConfig, group.entries, title);
+    const visuals = buildVisualsForRoute({ entries: group.entries, routeSlug: slug, auditOutDir, assetsDir });
+    const { actions, inputs } = extractRouteDetails(group.entries, globalNavKeys);
+    return { path: group.path, slug, anchor, title, description, visuals, actions, inputs };
+  });
+
+  const mode = features.length > config.guide.splitAfter ? 'split' : 'single';
+  const indexPath = join(guideDir, GUIDE_INDEX_FILE);
+  const files = [relative(targetDir, indexPath)];
+
+  if (mode === 'split') {
+    const featuresDir = join(guideDir, GUIDE_FEATURES_DIR);
+    mkdirSync(featuresDir, { recursive: true });
+    writeFileSync(indexPath, renderSplitIndexGuide({ appTitle, globalNav, features }), 'utf-8');
+    for (const feature of features) {
+      const featurePath = join(featuresDir, `${feature.slug}.md`);
+      writeFileSync(
+        featurePath,
+        renderFeatureSection(feature, { headingLevel: 1, assetPrefix: `../${GUIDE_ASSETS_DIR}`, includeBackLink: true }),
+        'utf-8'
+      );
+      files.push(relative(targetDir, featurePath));
+    }
+  } else {
+    writeFileSync(indexPath, renderSingleFileGuide({ appTitle, globalNav, features }), 'utf-8');
+  }
+
+  const assets = features.flatMap((f) => f.visuals.flatMap((v) => v.themes.map((t) => relative(targetDir, join(assetsDir, t.file)))));
+
+  return {
+    mode,
+    appTitle,
+    indexPath: relative(targetDir, indexPath),
+    outDir: relative(targetDir, guideDir),
+    featureCount: features.length,
+    files,
+    assets,
+  };
+};
