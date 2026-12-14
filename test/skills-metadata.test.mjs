@@ -2,8 +2,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = resolve(import.meta.dirname, '..');
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SKILLS_DIR = join(ROOT, 'skills');
 const MARKETPLACE_PATH = join(ROOT, '.claude-plugin', 'marketplace.json');
 
@@ -89,6 +90,17 @@ describe('agentskills.io frontmatter and marketplace manifest', () => {
       const skillPath = resolve(ROOT, plugin.source, 'SKILL.md');
       assert.ok(existsSync(skillPath), `Referenced SKILL.md not found for ${plugin.name}: ${skillPath}`);
     }
+
+    const trackedSkills = readdirSync(SKILLS_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    const manifestSkills = manifest.plugins.map((plugin) => plugin.name).sort();
+    assert.deepEqual(
+      manifestSkills,
+      trackedSkills,
+      'marketplace.json plugins must match tracked skills/ directories bidirectionally'
+    );
   });
 
   it('keeps README.md (English) and README.pt-BR.md cross-linked', () => {
