@@ -65,6 +65,10 @@ Opções para 'ux-audit' (padrões vêm da seção "ux" do agent.config.json):
   --themes <a,b>    Restringe aos temas informados
   --config <path>   Arquivo JSON alternativo com a seção "ux"
   --out <dir>       Pasta de saída (padrão: .ux-review)
+  --guide           Gera manual do produto pronto para o GitHub (sem dados técnicos)
+  --guide-out <dir> Pasta do manual gerado com --guide (padrão: docs/guide)
+  --guide-title <t> Nome do produto no cabeçalho do manual
+  --guide-split <n> Quebra em features/*.md acima de N funcionalidades (padrão: 6)
   --local           Usa Chromium local em vez de BROWSERLESS_HOST/BROWSERLESS_TOKEN
   --json            Imprime o resultado em JSON
   Códigos de saída: 0 sem bloqueio, 1 achado grave, 2 erro de configuração/conexão
@@ -179,10 +183,15 @@ const main = async () => {
   }
 
   if (command === 'ux-audit') {
-    const names = ['url', 'routes', 'themes', 'config', 'out', 'target', 'profile'];
+    const names = ['url', 'routes', 'themes', 'config', 'out', 'target', 'profile', 'guide-out', 'guide-title', 'guide-split'];
     const { values } = parseArgs({
       args: args.slice(1),
-      options: { ...Object.fromEntries(names.map((n) => [n, { type: 'string' }])), local: { type: 'boolean' }, json: { type: 'boolean' } },
+      options: {
+        ...Object.fromEntries(names.map((n) => [n, { type: 'string' }])),
+        local: { type: 'boolean' },
+        json: { type: 'boolean' },
+        guide: { type: 'boolean' },
+      },
     });
     const target = resolve(values.target ?? cwd);
     const split = (v) => (v ? v.split(',').map((x) => x.trim()).filter(Boolean) : undefined);
@@ -199,7 +208,16 @@ const main = async () => {
           console.warn(`⚠️  Não foi possível consultar o preview do commit: ${String(err.message).split('\n')[0]}`);
         }
       }
-      const config = resolveAuditConfig(section, { url, routes: split(values.routes), themes: split(values.themes), out: values.out });
+      const config = resolveAuditConfig(section, {
+        url,
+        routes: split(values.routes),
+        themes: split(values.themes),
+        out: values.out,
+        guide: values.guide,
+        guideOut: values['guide-out'],
+        guideTitle: values['guide-title'],
+        guideSplit: values['guide-split'],
+      });
       // Progresso vai para stderr: stdout fica só com o resultado (`ux-audit --json | jq` funciona).
       console.error(`🎨 [agent-standards] Auditando ${config.routes.length} rota(s) × ${config.themes.length} tema(s) × ${config.viewports.length} viewport(s) em ${config.baseUrl}...`);
       const res = await runUxAudit({ target, config, local: values.local });
@@ -207,6 +225,10 @@ const main = async () => {
       else {
         console.log(`\n🏁 ${res.summary.combinations} combinação(ões): 🔴 ${res.summary.hard} grave(s) · 🟡 ${res.summary.medium} ressalva(s)`);
         console.log(`📄 Relatório: ${res.markdownPath}`);
+        if (res.guide) {
+          const modeLabel = res.guide.mode === 'split' ? `${res.guide.featureCount} funcionalidades em arquivos separados` : `${res.guide.featureCount} funcionalidade(s) em arquivo único`;
+          console.log(`📖 Guia do produto: ${res.guide.indexPath} (${modeLabel})`);
+        }
       }
       if (res.summary.hard > 0) process.exitCode = 1;
     } catch (err) {

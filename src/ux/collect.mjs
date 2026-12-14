@@ -240,13 +240,17 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
   // Campos de texto/seleção visíveis (checa fontSize < 16px no mobile e ausência de label visível).
   const inputs = [...document.querySelectorAll('input:not([type="hidden"]):not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]), select, textarea')]
     .filter(isVisible)
-    .map((el) => ({
-      selector: describe(el),
-      type: el.type || el.getAttribute('type') || el.tagName.toLowerCase(),
-      placeholder: el.getAttribute('placeholder') || null,
-      hasVisibleLabel: Boolean(el.labels && [...el.labels].some(isVisible)),
-      fontSize: parseFloat(getComputedStyle(el).fontSize),
-    }));
+    .map((el) => {
+      const visibleLabels = el.labels ? [...el.labels].filter(isVisible).map((l) => (l.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean) : [];
+      return {
+        selector: describe(el),
+        type: el.type || el.getAttribute('type') || el.tagName.toLowerCase(),
+        label: visibleLabels.join(' ') || (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim() || null,
+        placeholder: el.getAttribute('placeholder') || null,
+        hasVisibleLabel: visibleLabels.length > 0,
+        fontSize: parseFloat(getComputedStyle(el).fontSize),
+      };
+    });
 
   // Cards com borda ou sombra aninhados (sinal de poluição visual / nested cards).
   const isCardLike = (el) => {
@@ -305,8 +309,26 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
     });
   }
 
+  const pageTitle = (document.title || '').replace(/\s+/g, ' ').trim().slice(0, 120) || null;
+  const headingEl = [...document.querySelectorAll('h1')].find(isVisible) || null;
+  const heading = headingEl ? (headingEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120) || null : null;
+  const metaDescEl = [...document.querySelectorAll('meta[name="description"]')][0] || null;
+  const metaDescription = (metaDescEl?.getAttribute('content') || '').replace(/\s+/g, ' ').trim().slice(0, 240) || null;
+  const leadRoot = [...document.querySelectorAll('main, [role="main"]')][0] || document.body;
+  const leadEl =
+    [...(leadRoot?.querySelectorAll ? leadRoot.querySelectorAll('p') : document.querySelectorAll('p'))].find((el) => {
+      if (!isVisible(el)) return false;
+      const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      return t.length >= 20 && t.length <= 240;
+    }) || null;
+  const leadText = leadEl ? (leadEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 240) : null;
+
   return {
     htmlLang: (doc.getAttribute('lang') || '').trim() || null,
+    pageTitle,
+    heading,
+    metaDescription,
+    leadText,
     canvas: effectiveBackground(document.body),
     hasPasswordField: [...document.querySelectorAll('input[type="password"]')].some(isVisible),
     scrollWidth: doc.scrollWidth,

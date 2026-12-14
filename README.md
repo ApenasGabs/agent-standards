@@ -291,6 +291,19 @@ Preview protegido da Vercel: defina `VERCEL_AUTOMATION_BYPASS_SECRET` e o audit 
 
 `review --ux-audit auto` roda o `ux-audit` sozinho quando o diff toca UI e não há auditoria do commit; sem preview ou navegador, registra o motivo no relatório (o status fica 🟡, nunca 🟢).
 
+### Guia do produto pronto para o GitHub (`--guide`)
+
+Passe `--guide` no `ux-audit` para gerar, além da auditoria técnica em `.ux-review/`, um **manual visual do produto** pronto para versionar no repositório (`docs/guide/README.md` + `docs/guide/assets/*.png`), sem nenhum dado técnico (sem seletores, `ruleId`, severidades ou erros de console):
+
+```bash
+BROWSERLESS_HOST=<host:porta> BROWSERLESS_TOKEN=<token> \
+  npx @apenasgabs/agent-standards ux-audit --url https://app.exemplo.dev --routes /,/estoque --guide
+```
+
+- **Arquivo único por padrão**: gera um único `docs/guide/README.md` com índice e todas as funcionalidades; se passar de `6` rotas (configurável via `--guide-split <n>` ou `ux.guide.splitAfter`), quebra automaticamente em `README.md` + `features/<funcionalidade>.md`.
+- **Renderização nativa no GitHub**: usa `<picture>` com `prefers-color-scheme` quando os temas `light` e `dark` estão ativos e `<details>` colapsável para viewports secundários (ex.: Mobile/Tablet).
+- **Personalização opcional**: defina `--guide-out <dir>`, `--guide-title <nome>` ou configure `ux.guide` e `title`/`description` por rota em `ux.routes` no `agent.config.json`.
+
 ### 3. Gate no `review` e revisor de UX
 
 Com a seção `ux` no `agent.config.json` **da branch base**, toda mudança em arquivo de UI exige `ux-report.json` do mesmo commit. Sem ele (ou com relatório de outro commit) o status fica 🟡; achados 🔴 renderizados reprovam. Remover a seção `ux` na própria entrega não dispensa a auditoria.
