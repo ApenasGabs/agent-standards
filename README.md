@@ -1,62 +1,83 @@
+> 🌐 **English** | [Português (BR)](./README.pt-BR.md)
+
 # 🛡️ Universal Agent Standards Engine
 
-> **Discover, generate, and enforce custom coding & architecture standards across Antigravity (AGY), Claude Code, Cursor, GitHub Copilot, and CI/CD pipelines.**
+> **Discover, sync, and enforce custom coding & UX standards across Claude Code, Cursor, Codex, Antigravity (AGY), GitHub Copilot, and CI/CD pipelines.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Node: >=18](https://img.shields.io/badge/Node->=18-green.svg)](https://nodejs.org/)
-[![Compatible: AGY](https://img.shields.io/badge/Compatible-Antigravity%20(AGY)-blue.svg)](https://skills.sh)
+[![Agent Skills](https://img.shields.io/badge/Agent%20Skills-agentskills.io-0ea5e9.svg)](https://agentskills.io)
+[![SkillsMP](https://img.shields.io/badge/Marketplace-SkillsMP-111827.svg)](https://skillsmp.com/creators/apenasgabs#repo-agent-standards)
 [![Compatible: Claude Code](https://img.shields.io/badge/Compatible-Claude%20Code-purple.svg)](https://docs.anthropic.com/en/docs/agents-and-tools/claude-code/overview)
 [![Compatible: Cursor](https://img.shields.io/badge/Compatible-Cursor-black.svg)](https://cursor.com)
 
 ---
 
-## 🌪️ O Problema: O "Zoológico" de Regras de IA e o Drift de Padrões
+## 🤖 Install as Agent Skills (1-Line Setup)
 
-Com o avanço dos agentes de codificação, cada ferramenta inventou seu próprio formato de regras:
-- Antigravity / AGY usam `AGENTS.md` e skills.
-- Claude Code usa `CLAUDE.md`.
-- Cursor usa `.cursorrules`.
-- GitHub Copilot usa `.github/copilot-instructions.md`.
+Install all 3 `agentskills.io`-compliant skills into **Claude Code, Cursor, Codex, Antigravity (AGY)**, or any compatible coding agent:
 
-Isso gera três grandes problemas para times e desenvolvedores:
-1. **Drift de Padrões**: Uma melhoria de regras feita em uma ferramenta não é replicada nas outras.
-2. **Falta de Customização**: Ferramentas existentes tentam forçar um padrão opinativo e rígido ("todo mundo tem que programar igual"), gerando atrito e rejeição em projetos legados.
-3. **Revisões Cegas**: Linters analisam sintaxe, mas não avaliam se o código entregue pela IA **realmente implementou o que foi pedido na issue/tarefa**.
+```bash
+npx skills add ApenasGabs/agent-standards
+```
+
+### Included Skills
+
+| Skill | Focus | What It Does |
+|---|---|---|
+| [`agent-standards`](./skills/agent-standards/SKILL.md) | **Standards & 3-Axis PR Review** | Auto-discovers repo conventions, syncs `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, and Copilot instructions from `agent.config.json`, and runs deterministic **Spec + Standards + UX** reviews. |
+| [`ux-reviewer`](./skills/ux-reviewer/SKILL.md) | **Binary Visual PR Gate** | Independent UI/UX reviewer that renders affected routes across `375px / 768px / 1440px` and `light / dark` themes, inspects real screenshots, and issues an **Approved / Rejected** verdict with anti-slop and WCAG checks. |
+| [`ux-auditor`](./skills/ux-auditor/SKILL.md) | **Exploratory UX Audit & `--guide`** | 4-phase usability auditor combining `controlMap` spatial analysis, hidden tabs/modals, and 6 UI states into a **0–3 severity** backlog report — plus `--guide` to generate a GitHub-ready visual product manual. |
 
 ---
 
-## ✨ A Solução: Universal Agent Standards Engine
+## 🌪️ The Problem: AI Rule Drift & Blind Reviews
 
-O **`agent-standards`** atua como uma **Single Source of Truth (SSOT)** customizável e inteligente:
+Every AI coding assistant invented its own instruction format:
+- **Antigravity / Codex**: `AGENTS.md` + `SKILL.md`
+- **Claude Code**: `CLAUDE.md`
+- **Cursor**: `.cursorrules`
+- **GitHub Copilot**: `.github/copilot-instructions.md`
+
+This creates three recurring failure modes:
+1. **Standards Drift**: Updating a convention in one agent file leaves the others outdated.
+2. **Rigid Boilerplate**: Opinionated templates clash with existing repositories and legacy codebases.
+3. **Blind Reviews**: Traditional linters check syntax, but never verify whether a PR **actually fulfilled the issue spec** or whether the rendered UI is usable on mobile and dark mode.
+
+---
+
+## ✨ The Solution: Single Source of Truth + 3-Axis Review
+
+`agent-standards` turns your repository into its own **Single Source of Truth (SSOT)**:
 
 ```mermaid
 flowchart TD
-    subgraph INPUT ["1. Engenharia Reversa do Repositório"]
-        Repo["Código Existente + package.json + tsconfig"]
-        Discover["npx @apenasgabs/agent-standards discover"]
+    subgraph INPUT ["1. Repository Auto-Discovery"]
+        Repo["Source Code + package.json + tsconfig"]
+        Discover["agent-standards discover"]
     end
 
-    subgraph CONFIG ["2. Manifesto Unificado"]
-        Config["agent.config.json<br/>(Regras personalizadas do SEU projeto)"]
+    subgraph CONFIG ["2. Unified Manifest"]
+        Config["agent.config.json<br/>(Your project's actual rules)"]
     end
 
-    subgraph OUTPUT ["3. Compilação para Qualquer Agente"]
-        Sync["npx @apenasgabs/agent-standards sync"]
-        AGY["AGENTS.md (Antigravity/AGY)"]
+    subgraph OUTPUT ["3. Multi-Agent Sync"]
+        Sync["agent-standards sync"]
+        AGY["AGENTS.md (AGY / Codex)"]
         Claude["CLAUDE.md (Claude Code)"]
-        Cursor[".cursorrules (Cursor IDE)"]
-        Copilot[".github/copilot-instructions.md (Copilot)"]
+        Cursor[".cursorrules (Cursor)"]
+        Copilot[".github/copilot-instructions.md"]
     end
 
-    subgraph REVIEW ["4. Auditoria (Review)"]
-        ReviewCmd["npx @apenasgabs/agent-standards review"]
-        SpecAxis["Eixo Spec: Aderência à Tarefa"]
-        StandardsAxis["Eixo Standards: Padrões de Código"]
-        UxAxis["Eixo UX: regras estáticas + auditoria renderizada"]
-        Report["Relatório de revisão"]
+    subgraph REVIEW ["4. 3-Axis Audit"]
+        ReviewCmd["agent-standards review"]
+        SpecAxis["Spec Axis: Issue/PR Compliance"]
+        StandardsAxis["Standards Axis: Code Rules"]
+        UxAxis["UX Axis: Static + Rendered Audit"]
+        Report["Review Report"]
     end
 
-    UxAudit["npx @apenasgabs/agent-standards ux-audit"]
+    UxAudit["agent-standards ux-audit"]
 
     Repo --> Discover
     Discover --> Config
@@ -78,55 +99,45 @@ flowchart TD
 
 ---
 
-## 🚀 Início Rápido (Quickstart)
+## 🚀 Quickstart (CLI)
 
-Sem necessidade de cadastros, assinaturas ou chaves pagas:
+No signups, subscriptions, or paid API keys required:
 
-### 1. Inicializar no seu Repositório Atual
 ```bash
+# 1. Inspect the current repository, generate agent.config.json, and sync all agent docs
 npx @apenasgabs/agent-standards init
-```
-*O motor inspeciona seu repositório, identifica suas dependências e estilo de código, gera o `agent.config.json` e compila todos os arquivos de agentes automaticamente.*
 
-### 2. Apenas Inspecionar o Perfil Técnico
-```bash
+# 2. Preview the detected technical profile without writing files
 npx @apenasgabs/agent-standards discover
-```
 
-### 3. Sincronizar Regras entre Todas as IAs
-```bash
+# 3. Re-sync AGENTS.md, CLAUDE.md, .cursorrules, and Copilot instructions
 npx @apenasgabs/agent-standards sync
-```
 
-### 4. Executar Code Review na Branch Ativa
-```bash
+# 4. Run 3-axis code review on the active branch
 npx @apenasgabs/agent-standards review --base origin/main
+
+# 5. Run rendered UX audit across routes, themes, and viewports
+BROWSERLESS_HOST=<host:port> BROWSERLESS_TOKEN=<token> \
+  npx @apenasgabs/agent-standards ux-audit --url https://app.example.dev --routes /,/settings
 ```
 
-### 5. Auditar a UI Renderizada (quando a mudança toca interface)
-```bash
-BROWSERLESS_HOST=<host:porta> BROWSERLESS_TOKEN=<token> npx @apenasgabs/agent-standards ux-audit --routes /,/conta
-```
+*(You can also run locally with `--local` using your machine's Chromium, or via `npx github:ApenasGabs/agent-standards <command>`.)*
 
 ---
 
-## 📦 Presets Nativos Inclusos
+## 📦 Built-in Presets
 
-O motor vem com presets de referência baseados em arquiteturas consagradas:
-
-| Preset | Stack / Foco | Principais Diretrizes |
+| Preset | Stack / Focus | Core Guidelines |
 |---|---|---|
-| **`frontend-react`** | React 19 / Next.js / Vite | Arrow functions obrigatórias, proibição de `any`, `data-testid` em botões/inputs, daisyUI/Tailwind prioritário, bloqueio de XSS. |
-| **`scraping-crawler`** | SimpleCrawl / Playwright / Cheerio | Estratégia **HTTP-first, browser-fallback** (Cheerio para SSR, Playwright para CSR), arquitetura modular `BaseScraper` com separação de seletores e mappers. |
-| **`java-spring`** | Java 17+ / Maven / Gradle / Spring Boot | Arquitetura em camadas (`Controller ➔ Service ➔ Repository ➔ Model`), DTOs em Records, Bean Validation, SLF4J sem `System.out`, JUnit 5. |
-| **`go-service`** | Go Modules / Gin / Fiber / Echo / CLI | Erros idiomáticos (`if err != nil`, `%w`), `context.Context` como 1º parâmetro, `signal.NotifyContext`, `sync.WaitGroup`, logger estruturado (`logrus`/`slog`). |
-| **`minimal`** | Qualquer stack / Universal | Higiene de código, remoção de `console.log` residual, tratamento adequado de `catch` e bloqueio de credenciais hardcoded. |
+| **`frontend-react`** | React 19 / Next.js / Vite | Arrow functions, no explicit `any`, `data-testid` on interactive controls, Tailwind/daisyUI tokens, XSS protection. |
+| **`scraping-crawler`** | SimpleCrawl / Playwright / Cheerio | **HTTP-first, browser-fallback** strategy (Cheerio for SSR, Playwright for CSR), modular `BaseScraper` with separated selectors & mappers. |
+| **`java-spring`** | Java 17+ / Maven / Gradle / Spring Boot | Layered architecture (`Controller → Service → Repository → Model`), Record DTOs, Bean Validation, SLF4J, JUnit 5. |
+| **`go-service`** | Go Modules / Gin / Fiber / Echo / CLI | Idiomatic error wrapping (`%w`), `context.Context` first parameter, `signal.NotifyContext`, structured logging (`slog`). |
+| **`minimal`** | Any stack / Universal | Clean code hygiene, no residual `console.log`, no empty `catch`, no hardcoded secrets. |
 
 ---
 
-## 🛠️ Customização: O `agent.config.json`
-
-Você tem controle total sobre as regras que seu time deseja aplicar:
+## 🛠️ Configuration (`agent.config.json`)
 
 ```json
 {
@@ -155,8 +166,7 @@ Você tem controle total sobre as regras que seu time deseja aplicar:
 }
 ```
 
-### Exceções por pasta
-
+### Folder Overrides
 ```json
 {
   "overrides": [
@@ -165,172 +175,58 @@ Você tem controle total sobre as regras que seu time deseja aplicar:
 }
 ```
 
-O revisor verifica `functions`, `typescript.noExplicitAny`, `ui.requireDataTestId`, `security.blockInnerHTML`, `security.blockHardcodedSecrets`, `cleanCode.blockConsoleLog`, `cleanCode.blockEmptyCatch` e as regras `ux.*` (veja [Eixo UX](#-eixo-ux)). Outras regras servem à documentação e aparecem no relatório como não verificadas.
+Evaluation always reads the **base branch's** config so a PR cannot weaken its own guardrails.
 
-A avaliação usa a configuração da branch base, para que uma entrega não afrouxe as próprias regras.
-
-| Status | Saída | Significado |
+| Status | Exit Code | Meaning |
 |---|---|---|
-| 🟢 Aprovado | 0 | Nada pendente |
-| 🟡 Pendente de Confirmação | 0 | Há requisito, aviso ou CI a confirmar por revisão |
-| 🔴 Reprovado / Requer Ajustes | 1 | Violação grave ou CI falhando |
-| 🔴 Reprovado / Revisão Inconclusiva | 2 | Diff vazio, base inexistente, configuração inválida ou issue ilegível |
-
-O `review` não gera mais `review-fixes.patch`, porque o patch não era aplicável. O `sync` preserva documentos escritos à mão, salvo com `--force`.
+| 🟢 Approved | `0` | No blocking issues or pending items |
+| 🟡 Pending Confirmation | `0` | Spec item, warning, or CI status needs reviewer confirmation |
+| 🔴 Rejected / Needs Fixes | `1` | Blocking violation or failing CI |
+| 🔴 Rejected / Inconclusive | `2` | Empty diff, missing base, invalid config, or unreadable issue |
 
 ---
 
-## 🌐 Perfis Globais (regras gerais para muitos repositórios)
+## 🎨 UX Axis & Product Guide Generator
 
-Configurar repositório por repositório não escala. Um **perfil** reúne as regras gerais num lugar só (`profiles/` deste pacote) e vale para qualquer repo, com ou sem `agent.config.json`:
+Bad UI rarely shows up in a code diff — it shows up on screen. The UX Axis combines three layers:
+
+### 1. Static Diff Rules (`rules.ux.*`)
+- `blockImportant` (🔴): blocks `!important` in CSS and inline styles.
+- `blockHardcodedColors` (🟡): flags raw hex/`rgb()`/`hsl()` and arbitrary Tailwind colors outside token definitions.
+- `blockSlopPatterns` (🟡): catches generic AI aesthetics (purple/pink gradients, decorative `backdrop-blur`, `shadow-2xl`, `border-l-4`, `bg-clip-text`).
+- `blockEmojiInUi` (🟡): flags emojis in JSX controls and accessibility attributes.
+- `requireAccessibleIconButton` (🟡): requires `aria-label`, `title`, or `sr-only` on icon-only buttons.
+
+### 2. Rendered Audit (`ux-audit`)
+Renders every `route × theme × viewport` (`375×812`, `768×1024`, `1440×900` by default) and checks:
+- 🔴 horizontal overflow, uncaught page exceptions, broken routes / unexpected login redirects, unapplied viewports;
+- 🟡 touch targets `< 44×44px` or spacing `< 8px`, mobile inputs `< 16px`, missing accessible names / `alt` / `lang`, WCAG contrast `< 4.5:1`, sticky headers `> 35%` of viewport, nested bordered cards, generic CTA labels (`OK`, `Submit`), unexplained disabled controls, and `console.error`;
+- 🧭 **Spatial Control Map (`signals.controlMap`)** persisted in `.ux-review/ux-report.json` (coordinates, region, visual group, `aboveFold`, `inThumbZone`) for functional cohesion analysis.
+
+### 3. GitHub-Ready Product Manual (`--guide`)
+Pass `--guide` to `ux-audit` to generate a clean visual product guide (`docs/guide/README.md` + `docs/guide/assets/*.png`) with zero technical audit clutter:
 
 ```bash
-npx @apenasgabs/agent-standards review --profile kraken --ux-audit auto
-# ou: AGENT_STANDARDS_PROFILE=kraken npx @apenasgabs/agent-standards review
+npx @apenasgabs/agent-standards ux-audit --url https://app.example.dev --routes /,/inventory --guide
 ```
 
-Precedência: **perfil < regras deduzidas da documentação < `agent.config.json` da branch base**. Regra deduzida como `false` (a doc só não menciona) não desliga o perfil; só o `agent.config.json` desliga, inclusive o gate de UX com `"ux": false`.
+- **Single file by default**; automatically splits into `README.md` + `features/<slug>.md` when routes exceed `6` (`--guide-split <n>`).
+- **Native GitHub rendering**: uses `<picture>` with `prefers-color-scheme` for light/dark screenshots and collapsible `<details>` for secondary viewports.
 
-O perfil `kraken` liga o Eixo UX inteiro (regras estáticas + gate renderizado com `baseUrl`, `themes` e `login` em `"auto"`), bloqueio de segredos e de `catch` vazio. Estilo de código (arrow functions, `any`) continua vindo de cada repositório. Mudar uma regra geral é um PR aqui; todos os repos passam a segui-la.
+### 4. Visual Skills & Modular Standards
+Non-mechanical UX judgment is powered by [`standards/ux/`](./standards/ux/index.md) (`UX-COH-*`, `UX-SPA-*`, `UX-GRP-*`, `UX-ACT-*`, `UX-FLW-*`, `UX-MOB-*`, `UX-A11Y-*`, `UX-STA-*`, `UX-COPY-*`) together with [`skills/ux-reviewer`](./skills/ux-reviewer/SKILL.md) and [`skills/ux-auditor`](./skills/ux-auditor/SKILL.md).
 
 ---
 
-## 🔁 Retrabalho automático no Paperclip (`--dispatch`)
+## 🌐 Global Profiles & CI/CD
+
+Share baseline rules across multiple repositories using global profiles (`profiles/`):
 
 ```bash
-npx @apenasgabs/agent-standards review --profile kraken --ux-audit auto --task 42 --dispatch
+npx @apenasgabs/agent-standards review --profile <name> --ux-audit auto
 ```
 
-Com status 🔴 e autoria de agente de IA, o review abre uma issue de retrabalho no Paperclip, só com os bloqueios (arquivo e linha, CI falhando, motivos de inconclusivo), atribuída ao agente configurado e já acordado. A autoria vem do autor, da branch ou da mensagem do último commit (palavras inteiras como `forge`, `sentinel`, `[bot]`, `APE-123`); force com `--author ai|human`.
-
-| Variável | Uso |
-|---|---|
-| `PAPERCLIP_URL` | Endereço do Paperclip |
-| `PAPERCLIP_API_KEY` ou `PAPERCLIP_TOKEN_FILE` | Token (direto ou arquivo) |
-| `PAPERCLIP_COMPANY_ID`, `PAPERCLIP_PROJECT_ID` | Onde a issue é criada |
-| `PAPERCLIP_DISPATCH_AGENT_ID` | Agente que recebe o retrabalho |
-
-Variável ausente não quebra o review: o despacho é pulado com o motivo.
-
-`--task` aceita número da issue, arquivo de spec relativo ao repositório (`--task docs/specs/login.md`) ou texto livre.
-
-**Migração do revisor legado do Kraken**: o script antigo em `/workspace/.agents/scripts` pode virar um repasse fino para `review --profile kraken --ux-audit auto`, mantendo caminho e flags (`--target`, `--task`, `--base`, `--dispatch`).
-
----
-
-## 🎨 Eixo UX
-
-Interface ruim raramente aparece no diff: ela aparece na tela. O Eixo UX tem três camadas.
-
-### 1. Regras estáticas (no `review`)
-
-| Regra (`rules.ux.*`) | Severidade | O que acusa |
-|---|---|---|
-| `blockImportant` (alias `ui.noImportant`) | 🔴 | `!important` em CSS ou estilo inline |
-| `blockHardcodedColors` | 🟡 | Hex/`rgb()`/`hsl()` fora de definição de token (`--cor: #fff` é permitido) e cores arbitrárias do Tailwind (`text-[#333]`) |
-| `blockSlopPatterns` | 🟡 | Estética genérica de IA: gradiente roxo/rosa, `backdrop-blur`, `shadow-2xl`/glow, `border-l-4`, `bg-clip-text` |
-| `blockEmojiInUi` | 🟡 | Emoji em texto JSX/markup e em `aria-label`, `title`, `placeholder`, `alt`, `label` |
-| `requireAccessibleIconButton` | 🟡 | `<button>`/`<IconButton>` só com ícone e sem `aria-label`/`title`/`sr-only` |
-
-Use `overrides` para liberar cores no arquivo de tokens.
-
-### 2. Auditoria renderizada (`ux-audit`)
-
-Renderiza cada rota × tema × viewport (375×812, 768×1024, 1440×900 por padrão) e mede:
-
-- 🔴 overflow horizontal, exceção não tratada, rota que não carrega ou redireciona para o login, viewport não aplicada;
-- 🟡 alvos de toque abaixo de 44×44px e espaçamento `< 8px` entre alvos adjacentes (em viewport touch), inputs `< 16px` no mobile (zoom no iOS), elemento interativo sem nome acessível, imagem sem `alt`, `<html>` sem `lang`, contraste abaixo de 4.5:1 (3:1 em texto grande), cabeçalho `sticky`/`fixed` ocupando `> 35%` da viewport, containers com borda/sombra aninhados (*nested cards*), botões com microcopy genérica (`OK`, `Enviar`, `Confirmar`), controles desabilitados sem explicação e `console.error`;
-- 🧭 **Mapa Espacial de Controles (`signals.controlMap`)** gravado no `ux-report.json` (coordenadas, região, grupo visual, `aboveFold` e `inThumbZone`) + resumo no `UX_AUDIT.md`, pronto para análise de coesão funcional.
-
-Saída em `.ux-review/` (adicione ao `.gitignore`): `UX_AUDIT.md`, `ux-report.json` e um PNG por combinação. Configure na seção `ux` do `agent.config.json`:
-
-```json
-{
-  "ux": {
-    "baseUrl": "https://app.exemplo.dev",
-    "routes": ["/", { "path": "/conta", "waitFor": "[data-testid=conta]" }],
-    "themes": [
-      { "name": "light", "localStorage": { "theme": "light" }, "attributes": { "data-theme": "light" }, "colorScheme": "light" },
-      { "name": "dark", "localStorage": { "theme": "dark" }, "attributes": { "data-theme": "dark" }, "colorScheme": "dark" }
-    ],
-    "login": {
-      "path": "/login",
-      "fields": { "[data-testid=login-email]": "UX_AUDIT_EMAIL", "[data-testid=login-password]": "UX_AUDIT_PASSWORD" },
-      "submit": "[data-testid=login-submit]",
-      "waitFor": "[data-testid=app-shell]"
-    }
-  }
-}
-```
-
-`login.fields` mapeia seletor → **nome** da variável de ambiente; nenhum segredo vai para o arquivo. O login roda uma vez e a sessão é reaproveitada em todas as combinações.
-
-| Variável | Uso |
-|---|---|
-| `BROWSERLESS_HOST`, `BROWSERLESS_TOKEN` | Navegador remoto pelo protocolo Playwright (`ws://host/chromium/playwright`) |
-| `AGENT_STANDARDS_BROWSER_WS` | Endpoint Playwright completo, quando não é Browserless |
-| `AGENT_STANDARDS_CDP_URL` | Força CDP. Evite: o Browserless ignora a viewport do contexto via CDP, e a guarda `ux-viewport-mismatch` reprova a combinação |
-
-`--local` usa o Chromium da máquina. O cliente `playwright-core` é procurado no projeto, no pacote e nos módulos globais, e a versão mais nova é usada: servidores remotos recusam clientes antigos. Se a conexão cair ou travar, o comando sai com código 2 em vez de "passar" sem auditar.
-
-| Saída | Significado |
-|---|---|
-| 0 | Sem achado grave (pode haver 🟡 para o revisor avaliar) |
-| 1 | Há achado 🔴 |
-| 2 | A auditoria não rodou (config, conexão, login) |
-
-### Descoberta automática (sem configuração por projeto)
-
-| Valor `"auto"` | Como funciona |
-|---|---|
-| `baseUrl` | Usa o preview publicado para o commit (deployments do GitHub, ex.: Vercel). Sem preview, informe `--url` |
-| `themes` | `light` e `dark` aplicando ao mesmo tempo `prefers-color-scheme`, `data-theme`, classe `dark` do `<html>` e `localStorage.theme`. Se os dois renderizam o mesmo fundo, o audit acusa 🟡 `ux-theme-not-applied` em vez de fingir cobertura |
-| `login` | Com `UX_AUDIT_EMAIL` e `UX_AUDIT_PASSWORD` no ambiente, acha o formulário pelo campo de senha, entra e reaproveita a sessão. Sem credenciais, rotas com login geram 🟡 `ux-login-required` |
-
-Preview protegido da Vercel: defina `VERCEL_AUTOMATION_BYPASS_SECRET` e o audit envia o header de bypass. Cores em `oklch()`/`lab()` (Tailwind v4, daisyUI 5) são convertidas pelo navegador antes do cálculo de contraste.
-
-`review --ux-audit auto` roda o `ux-audit` sozinho quando o diff toca UI e não há auditoria do commit; sem preview ou navegador, registra o motivo no relatório (o status fica 🟡, nunca 🟢).
-
-### Guia do produto pronto para o GitHub (`--guide`)
-
-Passe `--guide` no `ux-audit` para gerar, além da auditoria técnica em `.ux-review/`, um **manual visual do produto** pronto para versionar no repositório (`docs/guide/README.md` + `docs/guide/assets/*.png`), sem nenhum dado técnico (sem seletores, `ruleId`, severidades ou erros de console):
-
-```bash
-BROWSERLESS_HOST=<host:porta> BROWSERLESS_TOKEN=<token> \
-  npx @apenasgabs/agent-standards ux-audit --url https://app.exemplo.dev --routes /,/estoque --guide
-```
-
-- **Arquivo único por padrão**: gera um único `docs/guide/README.md` com índice e todas as funcionalidades; se passar de `6` rotas (configurável via `--guide-split <n>` ou `ux.guide.splitAfter`), quebra automaticamente em `README.md` + `features/<funcionalidade>.md`.
-- **Renderização nativa no GitHub**: usa `<picture>` com `prefers-color-scheme` quando os temas `light` e `dark` estão ativos e `<details>` colapsável para viewports secundários (ex.: Mobile/Tablet).
-- **Personalização opcional**: defina `--guide-out <dir>`, `--guide-title <nome>` ou configure `ux.guide` e `title`/`description` por rota em `ux.routes` no `agent.config.json`.
-
-### 3. Gate no `review` e revisor de UX
-
-Com a seção `ux` no `agent.config.json` **da branch base**, toda mudança em arquivo de UI exige `ux-report.json` do mesmo commit. Sem ele (ou com relatório de outro commit) o status fica 🟡; achados 🔴 renderizados reprovam. Remover a seção `ux` na própria entrega não dispensa a auditoria.
-
-O que não é mensurável (hierarquia, slop visual, microcopy, estados, fluxo) fica com duas skills complementares apoiadas pela base modular [`standards/ux/`](standards/ux/index.md) (regras com IDs `UX-COH-*`, `UX-SPA-*`, `UX-GRP-*`, `UX-ACT-*`, `UX-FLW-*`, `UX-MOB-*`, `UX-A11Y-*`, `UX-STA-*`, `UX-COPY-*`):
-
-- **Gate binário de PR ([`skills/ux-reviewer`](skills/ux-reviewer/SKILL.md))**: revisor independente que abre os screenshots do diff e emite parecer Aprovado/Reprovado sem editar código.
-- **Modo Auditoria de Melhorias ([`skills/ux-auditor`](skills/ux-auditor/SKILL.md))**: protocolo em 4 fases para auditar aplicações e fluxos inteiros (cruzando `controlMap`, screenshots, abas/modais e os 6 estados), detectar quebras de **coesão funcional** (ex.: controles da mesma tarefa espalhados), poluição visual e falta de divulgação progressiva, e gerar um relatório priorizado na escala **0–3** pronto para virar issues.
-
----
-
-## 🤖 Uso como Skill no Antigravity / skills.sh
-
-Se você utiliza o **Antigravity (AGY)** ou ferramentas compatíveis com o padrão aberto do [skills.sh](https://skills.sh):
-
-```bash
-# Adicionar a skill ao seu ambiente
-npx skills add ApenasGabs/agent-standards
-```
-
-O subagente `spec-code-reviewer` ficará disponível para auditar qualquer repositório no seu ambiente, respeitando rigorosamente o `agent.config.json` local.
-
----
-
-## 🧱 Automação no CI/CD (GitHub Action Reutilizável)
-
-Adicione a auditoria automática de PRs no seu repositório em `.github/workflows/spec-review.yml`:
+Add automated PR checks in `.github/workflows/spec-review.yml`:
 
 ```yaml
 name: Spec & Standards Review
@@ -351,8 +247,10 @@ jobs:
         run: npx @apenasgabs/agent-standards review --base origin/main
 ```
 
+For full documentation of global profiles, auto-discovery (`"auto"` for `baseUrl`/`themes`/`login`), and optional orchestrator dispatch (`--dispatch`), see the [Portuguese documentation](./README.pt-BR.md).
+
 ---
 
-## 📄 Licença
+## 📄 License
 
-Distribuído sob a licença [MIT](./LICENSE). Desenvolvido por [Gabriel Rodrigues (@ApenasGabs)](https://github.com/ApenasGabs).
+Distributed under the [MIT License](./LICENSE). Built by [Gabriel Rodrigues (@ApenasGabs)](https://github.com/ApenasGabs).
