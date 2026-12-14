@@ -18,6 +18,7 @@
  * }
  */
 
+import { isAbsolute, normalize } from 'node:path';
 import process from 'node:process';
 
 export class UxConfigError extends Error {}
@@ -107,10 +108,16 @@ const normalizeGuide = (guide, cli = {}) => {
     throw new UxConfigError('ux.guide deve ser booleano ou um objeto ({ outDir, title, splitAfter }).');
   }
   const cfg = isPlainObject(guide) ? guide : {};
-  const enabled = Boolean(cli.guide ?? (typeof guide === 'boolean' ? guide : cfg.enabled ?? false));
+  const hasCliGuideOption = cli.guideOut !== undefined || cli.guideTitle !== undefined || cli.guideSplit !== undefined;
+  const enabled = Boolean(cli.guide ?? (hasCliGuideOption ? true : typeof guide === 'boolean' ? guide : cfg.enabled ?? false));
   const outDir = cli.guideOut ?? cfg.outDir ?? DEFAULT_GUIDE_OUT;
   if (typeof outDir !== 'string' || !outDir.trim()) {
     throw new UxConfigError('ux.guide.outDir (--guide-out) deve ser um caminho de diretório válido.');
+  }
+  const cleanOutDir = outDir.trim();
+  const normalizedOutDir = normalize(cleanOutDir);
+  if (isAbsolute(cleanOutDir) || normalizedOutDir === '..' || normalizedOutDir.startsWith('../') || normalizedOutDir.startsWith('..\\')) {
+    throw new UxConfigError('ux.guide.outDir (--guide-out) deve ser um caminho relativo dentro do repositório.');
   }
   const title = cli.guideTitle ?? cfg.title ?? null;
   if (title !== null && typeof title !== 'string') {
@@ -122,7 +129,7 @@ const normalizeGuide = (guide, cli = {}) => {
   }
   return {
     enabled,
-    outDir: outDir.trim(),
+    outDir: cleanOutDir,
     title: title ? title.trim() : null,
     splitAfter: rawSplit,
   };

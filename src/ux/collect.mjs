@@ -312,7 +312,7 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
   const pageTitle = (document.title || '').replace(/\s+/g, ' ').trim().slice(0, 120) || null;
   const headingEl = [...document.querySelectorAll('h1')].find(isVisible) || null;
   const heading = headingEl ? (headingEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120) || null : null;
-  const metaDescEl = [...document.querySelectorAll('meta[name="description"]')][0] || null;
+  const metaDescEl = [...document.querySelectorAll('meta[name="description" i]')][0] || null;
   const metaDescription = (metaDescEl?.getAttribute('content') || '').replace(/\s+/g, ' ').trim().slice(0, 240) || null;
   const leadRoot = [...document.querySelectorAll('main, [role="main"]')][0] || document.body;
   const leadEl =

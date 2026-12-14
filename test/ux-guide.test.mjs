@@ -42,6 +42,19 @@ test('resolveAuditConfig: suporta --guide, overrides e title/description por rot
     () => resolveAuditConfig({ baseUrl: 'https://app.test', guide: { outDir: '   ' } }),
     UxConfigError
   );
+  assert.throws(
+    () => resolveAuditConfig({ baseUrl: 'https://app.test' }, { guide: true, guideOut: '../fora' }),
+    UxConfigError
+  );
+  assert.throws(
+    () => resolveAuditConfig({ baseUrl: 'https://app.test' }, { guide: true, guideOut: '/tmp/fora' }),
+    UxConfigError
+  );
+
+  // Flags --guide-* ativam o modo guia automaticamente
+  const implicit = resolveAuditConfig({ baseUrl: 'https://app.test' }, { guideOut: 'docs/manual' });
+  assert.equal(implicit.guide.enabled, true);
+  assert.equal(implicit.guide.outDir, 'docs/manual');
 });
 
 test('generateProductGuide: gera arquivo único pronto para GitHub sem dados técnicos', () => {
@@ -160,6 +173,44 @@ test('generateProductGuide: gera arquivo único pronto para GitHub sem dados té
 
     assert.equal(existsSync(join(dir, 'docs/guide/assets/inicio-desktop-light.png')), true);
     assert.equal(existsSync(join(dir, 'docs/guide/assets/inicio-desktop-dark.png')), true);
+    // Tema escuro não aplicado em /estoque não deve deixar PNG órfão em assets/
+    assert.equal(existsSync(join(dir, 'docs/guide/assets/estoque-desktop-dark.png')), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('generateProductGuide: preserva acentos em âncoras GFM, deduplica colisões e extrai título "App | Tela"', () => {
+  const dir = makeTempDir();
+  try {
+    const auditOutDir = join(dir, '.ux-review');
+    mkdirSync(auditOutDir, { recursive: true });
+    writeFakePng(auditOutDir, 'cfg1__light__1440x900.png');
+    writeFakePng(auditOutDir, 'cfg2__light__1440x900.png');
+    writeFakePng(auditOutDir, 'rel__light__1440x900.png');
+
+    const config = resolveAuditConfig(
+      {
+        baseUrl: 'https://app.test',
+        routes: ['/cfg-1', '/cfg-2', '/relatorios'],
+      },
+      { guide: true, guideTitle: 'MeuApp' }
+    );
+    const vp = { name: 'desktop', width: 1440, height: 900, touch: false };
+    const result = {
+      matrix: [
+        { route: '/cfg-1', theme: 'light', viewport: vp, screenshot: 'cfg1__light__1440x900.png', signals: { heading: 'Configurações', controlMap: [], inputs: [] }, findings: [] },
+        { route: '/cfg-2', theme: 'light', viewport: vp, screenshot: 'cfg2__light__1440x900.png', signals: { heading: 'Configurações', controlMap: [], inputs: [] }, findings: [] },
+        { route: '/relatorios', theme: 'light', viewport: vp, screenshot: 'rel__light__1440x900.png', signals: { pageTitle: 'MeuApp | Relatórios', controlMap: [], inputs: [] }, findings: [] },
+      ],
+    };
+
+    const guide = generateProductGuide({ targetDir: dir, auditOutDir, config, result });
+    const md = readFileSync(join(dir, guide.indexPath), 'utf-8');
+    assert.match(md, /- \[Configurações\]\(#configurações\)/);
+    assert.match(md, /- \[Configurações\]\(#configurações-1\)/);
+    assert.match(md, /- \[Relatórios\]\(#relatórios\)/);
+    assert.match(md, /## Relatórios/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
