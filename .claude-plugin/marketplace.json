@@ -1,0 +1,37 @@
+{
+  "name": "agent-standards",
+  "owner": {
+    "name": "Gabriel Rodrigues (@ApenasGabs)",
+    "url": "https://github.com/ApenasGabs"
+  },
+  "metadata": {
+    "description": "Universal Agent Standards Engine — Discover, sync, and enforce coding standards, 3-axis PR reviews (Spec, Standards, UX), and deterministic UX/UI audits across AI coding agents.",
+    "version": "0.1.0",
+    "homepage": "https://github.com/ApenasGabs/agent-standards",
+    "repository": "https://github.com/ApenasGabs/agent-standards",
+    "license": "MIT"
+  },
+  "plugins": [
+    {
+      "name": "agent-standards",
+      "description": "Auto-discover coding conventions, sync AGENTS.md / CLAUDE.md / .cursorrules / Copilot instructions, and run 3-axis PR code reviews.",
+      "source": "./skills/agent-standards",
+      "category": "code-review",
+      "tags": ["code-review", "standards", "agents-md", "claude-md", "cursorrules", "spec-review"]
+    },
+    {
+      "name": "ux-reviewer",
+      "description": "Independent visual PR gate reviewer for frontend changes — rendered screenshots across 375px/768px/1440px and light/dark themes with anti-slop and WCAG checks.",
+      "source": "./skills/ux-reviewer",
+      "category": "ux-ui",
+      "tags": ["ux-review", "pr-gate", "anti-slop", "responsive", "accessibility", "wcag"]
+    },
+    {
+      "name": "ux-auditor",
+      "description": "Exploratory 4-phase UX/UI auditor and GitHub-ready visual product manual generator (--guide) with functional cohesion analysis and 0-3 severity backlog reports.",
+      "source": "./skills/ux-auditor",
+      "category": "ux-ui",
+      "tags": ["ux-audit", "usability", "accessibility", "product-guide", "control-map", "mobile-first"]
+    }
+  ]
+}

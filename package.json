@@ -13,7 +13,9 @@
     "skills",
     "standards",
     "profiles",
+    ".claude-plugin",
     "README.md",
+    "README.pt-BR.md",
     "LICENSE"
   ],
   "scripts": {
@@ -27,12 +29,17 @@
   },
   "keywords": [
     "agents",
+    "agent-skills",
+    "agentskills",
     "antigravity",
     "agy",
     "claude-code",
+    "codex",
     "cursor",
     "copilot",
     "code-review",
+    "ux-audit",
+    "accessibility",
     "standards",
     "governance",
     "spec-review"

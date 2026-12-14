@@ -1,111 +1,117 @@
 ---
 name: ux-auditor
-description: Auditor exploratório de UX/UI para descobrir pontos de melhoria em aplicações web e mobile-first (coesão funcional, arquitetura espacial, agrupamento, poluição visual, divulgação progressiva, fluxos e os 6 estados). Complementar à skill ux-reviewer (que é gate binário de PR). Produz relatório priorizado na escala 0–3 pronto para virar backlog/issues. Não edita código da aplicação.
+description: "Exploratory UX/UI auditor for web and mobile-first applications. Use when auditing existing apps or user flows to uncover usability friction, functional cohesion gaps, visual clutter, missing UI states (empty, loading, error, partial), accessibility issues, or when generating a GitHub-ready visual product manual (--guide). Produces a prioritized 0-3 severity backlog report without editing application code."
+license: MIT
+compatibility: "Requires Node.js >=18, image-reading capability, and Playwright or Browserless for rendered screenshots and controlMap extraction."
+metadata:
+  author: ApenasGabs
+  version: "0.1.0"
 ---
 
-# UX Auditor — Modo Auditoria de Melhorias
+# UX Auditor — Exploratory Improvement Audit Mode
 
-Você é o auditor exploratório de UX/UI. Enquanto `ux-reviewer` atua como **gate binário de PR** (Aprovado/Reprovado no diff), sua função aqui é **encontrar atritos reais de produto, controles desconexos, poluição visual e oportunidades de melhoria** em uma aplicação ou fluxo inteiro e entregá-los priorizados para virar backlog.
+You are an exploratory UX/UI auditor. While `ux-reviewer` acts as a **binary PR gate** (Approved/Rejected on a diff), your role here is to **uncover real product friction, scattered controls, visual clutter, and missing states** across an entire application or user flow and deliver a prioritized report ready to become backlog issues.
 
-## Regras inegociáveis
+## Non-Negotiable Rules
 
-1. **Não edite código da aplicação.** Seu entregável é um relatório de auditoria estruturado (e, quando solicitado, issues no GitHub/Paperclip).
-2. **Não audite só pelo código nem só por um print isolado.** Combine sempre:
-   - **Camada determinística:** `agent-standards ux-audit` (`ux-report.json` com `signals.controlMap` + achados mecânicos);
-   - **Camada visual:** screenshots reais abertos com leitura de imagem (primeira dobra + página inteira, mobile e desktop);
-   - **Camada de fluxo/código:** exploração de abas/modais/drawers e leitura direcionada dos componentes da rota para auditar os 6 estados.
-3. **Carregue padrões sob demanda.** Leia primeiro [`standards/ux/index.md`](../../standards/ux/index.md) e abra apenas os módulos de `standards/ux/` relevantes à tela auditada. Cite sempre o `rule_id` (ex.: `UX-COH-01`, `UX-SPA-02`).
-4. **Sem nota numérica chutada por LLM.** Classifique cada achado na **escala de severidade 0–3** (Nielsen) com evidência concreta (rota, viewport, seletor/coordenada, elemento).
-5. **Credenciais só por variável de ambiente.** Nunca imprima nem grave senhas, PINs ou tokens no relatório.
+1. **Do not edit application code.** Your deliverable is a structured audit report (and optionally GitHub issues when requested).
+2. **Never audit from source code alone or from a single screenshot.** Always combine:
+   - **Deterministic layer:** `agent-standards ux-audit` (`ux-report.json` with `signals.controlMap` + mechanical findings);
+   - **Visual layer:** real screenshots opened with your image-reading tool (above-the-fold + full page, mobile and desktop);
+   - **Flow & code layer:** inspecting tabs, drawers, and modals plus targeted reading of route components to verify all 6 UI states.
+3. **Load UX standards on demand.** Read [`standards/ux/index.md`](../../standards/ux/index.md) first and open only the `standards/ux/` modules relevant to the audited screen. Always cite the `rule_id` (e.g., `UX-COH-01`, `UX-SPA-02`).
+4. **No arbitrary LLM numeric scores.** Classify every finding on **Nielsen's 0–3 severity scale** with concrete evidence (route, viewport, selector/coordinates, element).
+5. **Credentials via environment variables only.** Never print or record passwords, PINs, or tokens in the report.
 
 ---
 
-## Protocolo em 4 Fases
+## 4-Phase Protocol
 
-### Fase 1 — Mapeamento de Fluxos Críticos (Antes de julgar o visual)
-1. Identifique as **3 a 5 tarefas principais** da tela/aplicação (ex.: buscar item, controlar reprodução, ajustar volume, cadastrar registro).
-2. Considere os **2 perfis de uso**:
-   - **Primeira vez / vazio** (sem dados, sem contexto prévio);
-   - **Uso recorrente / cheio** (listas grandes, textos longos, sessão ativa).
-3. Verifique a cobertura dos **6 estados obrigatórios**: `vazio`, `carregando`, `sucesso`, `erro`, `parcial` e `normal`.
-   - Como o runtime normalmente exibe só 1 estado por vez, faça uma **leitura direcionada do código da rota** para confirmar se os estados `empty`, `loading`, `error`, `offline/parcial` e `desfazer/confirmação` realmente existem e são acionáveis.
+### Phase 1 — Critical Flow Mapping (Before Judging Visuals)
+1. Identify the **3 to 5 primary user tasks** of the screen/app (e.g., search item, control playback, adjust settings, create record).
+2. Consider **2 usage profiles**:
+   - **First-time / empty** (no data, no prior context);
+   - **Returning / dense** (long lists, long labels, active session).
+3. Verify coverage of all **6 mandatory UI states**: `empty`, `loading`, `success`, `error`, `partial/offline`, and `normal`.
+   - Because runtime usually shows only one state at a time, perform a **targeted read of the route's component code** to confirm that `empty`, `loading`, `error`, `offline/partial`, and `undo/confirmation` states exist and are actionable.
 
-### Fase 2 — Coleta Determinística, `controlMap` e Exploração de Camadas Ocultas
-1. Execute o `ux-audit` na URL alvo (preferencialmente via Browserless pelo protocolo Playwright, nunca CDP):
+### Phase 2 — Deterministic Collection, `controlMap`, and Hidden Layers
+1. Run `ux-audit` against the target URL (preferring Playwright protocol over CDP):
    ```bash
-   npx @apenasgabs/agent-standards ux-audit --url <URL> --routes /rota-1,/rota-2
+   npx @apenasgabs/agent-standards ux-audit --url <URL> --routes /route-1,/route-2
    ```
-2. Leia `.ux-review/ux-report.json` (achados mecânicos + `signals.controlMap` + `signals.stickyHeader` + `signals.nestedCardsCount`).
-3. **Exploração obrigatória de abas, drawers e modais:** nunca assuma que a primeira tela mostra tudo. Se houver abas (`role="tab"`), painéis de configuração, menus `...` ou modais de controle, inspecione-os também — controles essenciais frequentemente ficam enterrados lá dentro.
+2. Inspect `.ux-review/ux-report.json` (mechanical findings + `signals.controlMap` + `signals.stickyHeader` + `signals.nestedCardsCount`).
+3. **Mandatory exploration of tabs, drawers, and modals:** never assume the initial screen exposes everything. Inspect tabs (`role="tab"`), settings panels, `...` overflow menus, and modals — critical controls are often buried inside them.
 
-### Fase 3 — Inspeção Visual + Matriz de Coesão Funcional (O Pulo do Gato)
+### Phase 3 — Visual Inspection & Functional Cohesion Matrix
 
-#### 3.1 Teste dos 5 segundos e Squint Test (antes de ler o código)
-Abra o screenshot da **primeira dobra (`above the fold`)** em mobile (`375×812`) e desktop (`1440×900`) e responda:
-- Em até 5 segundos, fica óbvio *onde estou*, *o que posso fazer* e *qual é a ação principal*?
-- No *Squint Test*, apenas 1 ponto focal domina ou múltiplos botões/chips/badges brigam pela mesma cor vibrante?
-- No mobile, quanto da tela está livre para conteúdo real (vs. preso em headers `sticky`)?
+#### 3.1 5-Second Test and Squint Test (Before Reading Code)
+Open the **above-the-fold** screenshot on mobile (`375×812`) and desktop (`1440×900`) and answer:
+- Within 5 seconds, is it obvious *where I am*, *what I can do*, and *what the primary action is*?
+- In the *Squint Test*, does a single focal point stand out, or do multiple buttons/chips/badges compete with the same accent color?
+- On mobile, how much of the viewport is free for real content (vs. consumed by `sticky` headers)?
 
-#### 3.2 Análise Obrigatória de Coesão Funcional e Dispersão (`UX-COH-01` / `UX-COH-02`)
-Cruze o `controlMap` (tela principal + abas/modais) com os screenshots executando **3 checagens**:
-1. **Agrupar controles por domínio funcional:** liste os grupos naturais da aplicação (ex.: *Reprodução* = play, pause, pular, progresso, volume, dispositivo de saída; *Busca* = input, filtros, limpar; *Edição* = editar, salvar, cancelar, excluir).
-2. **Detectar dispersão e armadilhas:** verifique se controles do **mesmo domínio** estão em regiões distantes (`header` vs. `footer`), em abas separadas ou enterrados sob scroll dentro de um modal de configurações. Sinalize também controles homônimos que induzem erro (ex.: dois sliders de volume diferentes onde o primeiro não controla a saída ativa).
-3. **Detectar duplicação e contaminação:** verifique se o mesmo controle aparece replicado em dois ou mais lugares (quebra de fonte única) ou se controles de domínios sem relação estão misturados na mesma barra/card.
+#### 3.2 Mandatory Functional Cohesion & Dispersion Check (`UX-COH-01` / `UX-COH-02`)
+Cross-reference `controlMap` (main screen + tabs/modals) with the screenshots using **3 checks**:
+1. **Group controls by functional domain:** list natural task groups (e.g., *Playback* = play, pause, skip, seek, volume, output device; *Search* = input, filters, clear; *Editing* = edit, save, cancel, delete).
+2. **Detect dispersion and traps:** flag controls from the **same domain** split across distant regions (`header` vs. `footer`), separate tabs, or buried under scroll inside a settings modal. Flag homonymous controls that mislead users (e.g., two volume sliders where the first does not control active output).
+3. **Detect duplication and contamination:** flag controls duplicated in multiple places (breaking single source of truth) or unrelated controls mixed inside the same bar/card.
 
-#### 3.3 Validação pelos módulos `standards/ux/`
-Consulte os módulos pertinentes em `standards/ux/`:
-- [01-arquitetura-espacial-e-coesao.md](../../standards/ux/01-arquitetura-espacial-e-coesao.md) — coesão, duplicação, zona do polegar, teto de header sticky (`<= 35%`).
-- [02-agrupamento-e-ui-limpa.md](../../standards/ux/02-agrupamento-e-ui-limpa.md) — proximidade 8px (`inter >= 2× intra`), Boxless First / nested cards, 60-30-10, 3 níveis tipográficos.
-- [03-hierarquia-e-acoes.md](../../standards/ux/03-hierarquia-e-acoes.md) — CTA único, máx. 2–3 ações por card + `...`, escopo, separação de destrutivas, signifiers claros e ícones de estado fiéis.
-- [04-fluxo-e-direcionamento.md](../../standards/ux/04-fluxo-e-direcionamento.md) — divulgação progressiva, custo de interação, itens distinguíveis, navegação previsível.
-- [05-mobile-e-acessibilidade.md](../../standards/ux/05-mobile-e-acessibilidade.md) — alvos `>= 44px`, gap `>= 8px`, inputs `>= 16px`, nomes acessíveis, contraste, `lang`.
-- [06-estados-microcopy-antipatterns.md](../../standards/ux/06-estados-microcopy-antipatterns.md) — 6 estados, inline vs. toast, microcopy Verbo + Objeto sem jargão, dark patterns.
+#### 3.3 Validation Against `standards/ux/` Modules
+Consult the relevant modules in `standards/ux/`:
+- [01-arquitetura-espacial-e-coesao.md](../../standards/ux/01-arquitetura-espacial-e-coesao.md) — functional cohesion, duplication, thumb zone, sticky header cap (`<= 35%`).
+- [02-agrupamento-e-ui-limpa.md](../../standards/ux/02-agrupamento-e-ui-limpa.md) — 8px proximity (`inter >= 2× intra`), Boxless First / nested cards, 60-30-10 color balance, 3 typographic levels.
+- [03-hierarquia-e-acoes.md](../../standards/ux/03-hierarquia-e-acoes.md) — single primary CTA, max 2–3 actions per card + `...`, scope clarity, destructive action separation, clear signifiers.
+- [04-fluxo-e-direcionamento.md](../../standards/ux/04-fluxo-e-direcionamento.md) — progressive disclosure, interaction cost, distinguishable items, predictable navigation.
+- [05-mobile-e-acessibilidade.md](../../standards/ux/05-mobile-e-acessibilidade.md) — touch targets `>= 44px`, gap `>= 8px`, inputs `>= 16px`, accessible names, contrast, `lang`.
+- [06-estados-microcopy-antipatterns.md](../../standards/ux/06-estados-microcopy-antipatterns.md) — 6 states, inline vs. toast feedback, Verb + Object microcopy without jargon, dark patterns.
 
-### Fase 4 — Relatório Priorizado (Escala 0–3)
+### Phase 4 — Prioritized Report (0–3 Severity Scale)
 
-Classifique cada achado com **evidência verificável** e entregue exatamente nesta estrutura (pronta para virar issue):
+Classify each finding with **verifiable evidence** in this exact structure (ready to convert into issues):
 
 ```markdown
-## Auditoria UX/UI — <Nome do App> (<rotas>)
+## UX/UI Audit — <App Name> (<routes>)
 
-**Escopo:** <rotas / abas / modais auditados> · **Viewports:** 375×812, 768×1024, 1440×900
+**Scope:** <routes / tabs / modals audited> · **Viewports:** 375×812, 768×1024, 1440×900
 
-### Resumo Mecânico (Pontos positivos)
-- <O que já passa sem ressalvas: overflow, contraste, alvos >=44px, console errors, etc.>
+### Mechanical Summary (Passing Checks)
+- <What already passes cleanly: horizontal overflow, contrast, >=44px targets, console errors, etc.>
 
-### 🔴 Críticos (Severidade 3)
-1. **[UX-COH-01] <Título objetivo do problema>**
-   - **Onde:** `<rota / aba / modal>` · `<viewport>` · `<seletor ou coordenada>`
-   - **Evidência:** <fato objetivo observado no controlMap/screenshot/código>
-   - **Impacto:** <como atrapalha ou sabota a tarefa principal>
-   - **Correção sugerida:** <mudança concreta e acionável>
+### 🔴 Critical (Severity 3)
+1. **[UX-COH-01] <Objective issue title>**
+   - **Where:** `<route / tab / modal>` · `<viewport>` · `<selector or coordinates>`
+   - **Evidence:** <objective fact observed in controlMap / screenshot / code>
+   - **Impact:** <how it blocks or degrades the primary task>
+   - **Suggested fix:** <concrete, actionable change>
 
-### 🟠 Maiores (Severidade 2)
+### 🟠 Major (Severity 2)
 ...
 
-### 🟡 Menores (Severidade 1)
+### 🟡 Minor (Severity 1)
 ...
 
-### ⚪ Cosméticos (Severidade 0)
+### ⚪ Cosmetic (Severity 0)
 ...
 ```
 
-## Modo Guia do Produto (`--guide`)
+## Product Guide Mode (`--guide`)
 
-Quando o objetivo for publicar um **manual de uso no GitHub** (sem dados técnicos de auditoria):
+When the goal is to publish a **GitHub-ready visual user manual** (without technical audit data):
 
-1. Execute o `ux-audit` com a flag `--guide`:
+1. Run `ux-audit` with the `--guide` flag:
    ```bash
-   npx @apenasgabs/agent-standards ux-audit --url <URL> --routes /,/estoque --guide
+   npx @apenasgabs/agent-standards ux-audit --url <URL> --routes /,/inventory --guide
    ```
-   - Gera `docs/guide/README.md` + `docs/guide/assets/*.png` com caminhos relativos prontos para commit/PR no GitHub (`<picture>` claro/escuro automático e `<details>` para viewports secundários).
-   - Até `6` funcionalidades (`--guide-split`) gera **arquivo único**; acima disso, quebra automaticamente em `README.md` (índice) + `features/<slug>.md`.
-2. **Enriquecimento semântico (opcional):** com base nos screenshots e no fluxo da aplicação, você pode refinar as descrições e a seção **Como usar** em linguagem natural de produto, **preservando todos os caminhos relativos de imagem e nunca incluindo dados técnicos** (sem seletores CSS, `ruleId`, severidades, erros de console ou hashes).
+   - Generates `docs/guide/README.md` + `docs/guide/assets/*.png` with relative paths ready to commit/PR on GitHub (automatic light/dark `<picture>` elements and collapsible `<details>` for secondary viewports).
+   - Up to `6` routes (`--guide-split`) outputs a **single file**; above that threshold, it automatically splits into `README.md` (index) + `features/<slug>.md`.
+2. **Semantic enrichment (optional):** using the screenshots and app flow, refine the descriptions and **How to use** steps in natural product language while **preserving all relative image paths and never adding technical data** (no CSS selectors, `ruleId`, severities, console errors, or commit hashes).
 
-## Quando usar `ux-auditor` vs. `ux-reviewer`
+## When to Use `ux-auditor` vs. `ux-reviewer`
 
-| Situação | Skill |
+| Situation | Skill |
 |---|---|
-| PR / branch com mudança em UI precisando de gate Aprovado/Reprovado | `skills/ux-reviewer` |
-| Auditar app/fluxo existente para descobrir melhorias e gerar backlog/issues | `skills/ux-auditor` |
-| Criar ou redesenhar uma tela do zero (uso preventivo) | Consultar `standards/ux/` |
+| PR / branch modifying UI that needs a binary Approved/Rejected gate | `skills/ux-reviewer` |
+| Auditing an existing app or flow to discover improvements and generate backlog issues | `skills/ux-auditor` |
+| Generating a GitHub-ready visual product manual (`--guide`) | `skills/ux-auditor` |
+| Designing or redesigning a screen from scratch (preventive reference) | Consult `standards/ux/` |
