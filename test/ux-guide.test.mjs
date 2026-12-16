@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runUxAudit } from '../src/ux/audit.mjs';
+import { CALLOUT_BADGE_SIZE, computeCalloutLayout, selectCalloutControls } from '../src/ux/callouts.mjs';
 import { resolveAuditConfig, UxConfigError } from '../src/ux/config.mjs';
 import { generateProductGuide } from '../src/ux/guide.mjs';
 
@@ -325,6 +326,290 @@ test('runUxAudit: gera guia apenas quando --guide está ativo', async () => {
     const resOn = await runUxAudit({ target: dir, config: configOn, browser: fakeBrowser });
     assert.equal(resOn.guide?.indexPath, 'docs/guide/README.md');
     assert.equal(existsSync(join(dir, 'docs/guide/README.md')), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('computeCalloutLayout: posiciona badges sem colisão e dentro da viewport', () => {
+  const viewport = { width: 375, height: 812 };
+  const controls = [
+    { number: 1, label: 'Salvar', bbox: { x: 2, y: 2, w: 90, h: 40 } },
+    { number: 2, label: 'Cancelar', bbox: { x: 100, y: 2, w: 90, h: 40 } },
+    { number: 3, label: 'Excluir', bbox: { x: 310, y: 760, w: 60, h: 44 } },
+  ];
+  const layout = computeCalloutLayout(controls, viewport, 812);
+  assert.equal(layout.length, 3);
+
+  for (const item of layout) {
+    assert.equal(item.badge.x >= 6, true, `badge ${item.number} vazou à esquerda`);
+    assert.equal(item.badge.y >= 6, true, `badge ${item.number} vazou no topo`);
+    assert.equal(item.badge.x + CALLOUT_BADGE_SIZE <= viewport.width - 6, true, `badge ${item.number} vazou à direita`);
+    assert.equal(item.badge.y + CALLOUT_BADGE_SIZE <= viewport.height - 6, true, `badge ${item.number} vazou embaixo`);
+  }
+
+  for (let i = 0; i < layout.length; i++) {
+    for (let j = i + 1; j < layout.length; j++) {
+      const a = layout[i].badge;
+      const b = layout[j].badge;
+      const overlap = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+      assert.equal(overlap, false, `badges ${i + 1} e ${j + 1} colidiram`);
+    }
+  }
+});
+
+test('selectCalloutControls: limita a 6 ações principais e prioriza conteúdo fora da navegação global', () => {
+  const controls = [
+    { role: 'link', visibleText: 'Início', region: { landmark: 'navigation' }, aboveFold: true, bbox: { x: 10, y: 10, w: 60, h: 30 } },
+    { role: 'button', visibleText: 'Desabilitado', disabled: true, region: { landmark: 'main' }, aboveFold: true, bbox: { x: 10, y: 50, w: 80, h: 36 } },
+    { role: 'button', visibleText: 'Novo pedido', region: { landmark: 'main' }, aboveFold: true, bbox: { x: 10, y: 100, w: 100, h: 40 } },
+    { role: 'button', visibleText: 'Filtrar', region: { landmark: 'main' }, aboveFold: true, bbox: { x: 120, y: 100, w: 80, h: 40 } },
+    { role: 'button', visibleText: 'Exportar', region: { landmark: 'main' }, aboveFold: true, bbox: { x: 210, y: 100, w: 80, h: 40 } },
+    { role: 'button', visibleText: 'Arquivar', region: { landmark: 'main' }, aboveFold: false, bbox: { x: 10, y: 950, w: 80, h: 40 } },
+    { role: 'button', visibleText: 'Duplicar', region: { landmark: 'main' }, aboveFold: false, bbox: { x: 100, y: 950, w: 80, h: 40 } },
+    { role: 'button', visibleText: 'Imprimir', region: { landmark: 'main' }, aboveFold: false, bbox: { x: 190, y: 950, w: 80, h: 40 } },
+    { role: 'button', visibleText: 'Sétimo botão', region: { landmark: 'main' }, aboveFold: false, bbox: { x: 280, y: 950, w: 80, h: 40 } },
+  ];
+  const selected = selectCalloutControls(controls, { skipGlobalLandmarks: true, requireBbox: true });
+  assert.equal(selected.length, 6);
+  assert.deepEqual(
+    selected.map((s) => `${s.number}.${s.label}`),
+    ['1.Novo pedido', '2.Filtrar', '3.Exportar', '4.Arquivar', '5.Duplicar', '6.Imprimir']
+  );
+});
+
+test('resolveAuditConfig: valida routeTitles e flows em ux.guide', () => {
+  const cfg = resolveAuditConfig({
+    baseUrl: 'https://app.test',
+    routes: ['/', '/estoque'],
+    guide: {
+      enabled: true,
+      routeTitles: { '/': 'Visão Geral', '/estoque': 'Controle de Estoque' },
+      flows: [
+        {
+          name: 'Adicionar item',
+          description: 'Cadastra um novo item.',
+          route: '/estoque',
+          steps: [
+            { action: 'click', selector: '[data-testid=new-item]', label: 'Clique em Novo item' },
+            { action: 'fill', selector: '[data-testid=item-name]', value: 'Mouse', label: 'Digite o nome' },
+          ],
+        },
+      ],
+    },
+  });
+  assert.deepEqual(cfg.guide.routeTitles, { '/': 'Visão Geral', '/estoque': 'Controle de Estoque' });
+  assert.equal(cfg.guide.flows.length, 1);
+  assert.equal(cfg.guide.flows[0].steps[1].action, 'fill');
+
+  assert.throws(
+    () => resolveAuditConfig({ baseUrl: 'https://app.test', guide: { routeTitles: { '/': 123 } } }),
+    UxConfigError
+  );
+  assert.throws(
+    () => resolveAuditConfig({ baseUrl: 'https://app.test', guide: { flows: [{ name: 'Sem passos', steps: [] }] } }),
+    UxConfigError
+  );
+  assert.throws(
+    () =>
+      resolveAuditConfig({
+        baseUrl: 'https://app.test',
+        guide: { flows: [{ name: 'Inválido', steps: [{ action: 'fill', selector: '#x' }] }] },
+      }),
+    UxConfigError
+  );
+});
+
+test('generateProductGuide: usa routeTitles, sincroniza callouts 1-para-1 e renderiza fluxos sem dados técnicos', () => {
+  const dir = makeTempDir();
+  try {
+    const auditOutDir = join(dir, '.ux-review');
+    mkdirSync(auditOutDir, { recursive: true });
+    writeFakePng(auditOutDir, 'root__light__1440x900.png');
+    writeFakePng(auditOutDir, 'root__light__1440x900__guide.png');
+    writeFakePng(auditOutDir, 'flow__cadastrar__step-1.png');
+
+    const config = resolveAuditConfig(
+      {
+        baseUrl: 'https://app.test',
+        routes: ['/'],
+        guide: {
+          enabled: true,
+          title: 'PlayerApp',
+          routeTitles: { '/': 'Biblioteca de Músicas' },
+        },
+      },
+      { guide: true }
+    );
+
+    const vp = { name: 'desktop', width: 1440, height: 900, touch: false };
+    const result = {
+      matrix: [
+        {
+          route: '/',
+          theme: 'light',
+          viewport: vp,
+          screenshot: 'root__light__1440x900.png',
+          guideScreenshot: 'root__light__1440x900__guide.png',
+          guideCallouts: [
+            { number: 1, label: 'Adicionar faixa' },
+            { number: 2, label: 'Criar playlist' },
+          ],
+          signals: { heading: 'Nada tocando ainda', controlMap: [], inputs: [] },
+          findings: [],
+        },
+      ],
+      flows: [
+        {
+          name: 'Cadastrar música',
+          description: 'Adiciona uma música na biblioteca.',
+          route: '/',
+          steps: [{ number: 1, label: 'Clique em Adicionar faixa', screenshot: 'flow__cadastrar__step-1.png' }],
+        },
+      ],
+    };
+
+    const guide = generateProductGuide({ targetDir: dir, auditOutDir, config, result });
+    assert.equal(guide.flowCount, 1);
+    const md = readFileSync(join(dir, guide.indexPath), 'utf-8');
+    assert.match(md, /## Biblioteca de Músicas/);
+    assert.equal(md.includes('Nada tocando ainda'), false);
+    assert.match(md, /- \*\*1\. Adicionar faixa\*\*/);
+    assert.match(md, /- \*\*2\. Criar playlist\*\*/);
+    assert.match(md, /## Fluxos guiados/);
+    assert.match(md, /## Cadastrar música/);
+    assert.match(md, /- \*\*1\. Clique em Adicionar faixa\*\*/);
+    assert.match(md, /\.\/assets\/fluxo-cadastrar-musica-passo-1\.png/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runUxAudit: captura print limpo e print anotado com overlay + executa fluxos guiados', async () => {
+  const dir = makeTempDir();
+  const overlayEvents = [];
+  const clicked = [];
+  const filled = [];
+  const fakeBrowser = {
+    newContext: async () => ({
+      addInitScript: async () => {},
+      newPage: async () => ({
+        on: () => {},
+        goto: async () => ({ status: () => 200 }),
+        url: () => 'https://app.test/',
+        click: async (sel) => clicked.push(sel),
+        fill: async (sel, val) => filled.push([sel, val]),
+        waitForSelector: async () => {},
+        waitForLoadState: async () => {},
+        evaluate: async (fn, arg) => {
+          const src = fn.toString();
+          if (src.includes('maxTexts')) {
+            return {
+              htmlLang: 'pt-BR',
+              pageTitle: 'Início | AppDemo',
+              heading: 'Painel',
+              metaDescription: 'Resumo do painel.',
+              leadText: null,
+              canvas: 'rgb(255, 255, 255)',
+              hasPasswordField: false,
+              scrollWidth: 1440,
+              scrollHeight: 900,
+              innerWidth: 1440,
+              innerHeight: 900,
+              widest: null,
+              targets: [],
+              unnamed: [],
+              imagesWithoutAlt: [],
+              texts: [],
+              controlMap: [
+                {
+                  role: 'button',
+                  visibleText: 'Novo item',
+                  region: { landmark: 'main' },
+                  aboveFold: true,
+                  bbox: { x: 40, y: 120, w: 120, h: 40, cx: 100, cy: 140 },
+                },
+              ],
+              crampedTargets: [],
+              stickyHeader: null,
+              inputs: [],
+              nestedCards: [],
+              genericButtons: [],
+              disabledWithoutReason: [],
+            };
+          }
+          if (src.includes('__ux_guide_callout_overlay__') && Array.isArray(arg)) {
+            overlayEvents.push(`inject:${arg.length}`);
+            return undefined;
+          }
+          if (src.includes('__ux_guide_callout_overlay__')) {
+            overlayEvents.push('remove');
+            return undefined;
+          }
+          if (src.includes('querySelector')) {
+            return { bbox: { x: 40, y: 120, w: 120, h: 40 }, text: 'Novo item', scrollHeight: 900 };
+          }
+          return undefined;
+        },
+        screenshot: async ({ path }) => {
+          overlayEvents.push(`shot:${path.split('/').pop()}`);
+          writeFileSync(path, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+        },
+      }),
+      close: async () => {},
+    }),
+    close: async () => {},
+  };
+
+  try {
+    const config = resolveAuditConfig(
+      {
+        baseUrl: 'https://app.test',
+        routes: ['/'],
+        themes: [{ name: 'light' }],
+        viewports: [{ name: 'desktop', width: 1440, height: 900 }],
+        guide: {
+          enabled: true,
+          title: 'AppDemo',
+          flows: [
+            {
+              name: 'Criar item',
+              route: '/',
+              steps: [
+                { action: 'click', selector: '[data-testid=new-item]', label: 'Clique em Novo item' },
+                { action: 'fill', selector: '[data-testid=item-title]', value: 'ValorSecretoDeTeste', label: 'Informe o título' },
+              ],
+            },
+          ],
+        },
+      },
+      { guide: true }
+    );
+
+    const res = await runUxAudit({ target: dir, config, browser: fakeBrowser });
+    assert.deepEqual(overlayEvents, [
+      'shot:root__light__1440x900.png',
+      'inject:1',
+      'shot:root__light__1440x900__guide.png',
+      'remove',
+      'inject:1',
+      'shot:flow__Criar-item__step-1.png',
+      'remove',
+      'inject:1',
+      'shot:flow__Criar-item__step-2.png',
+      'remove',
+    ]);
+    assert.deepEqual(clicked, ['[data-testid=new-item]']);
+    assert.deepEqual(filled, [['[data-testid=item-title]', 'ValorSecretoDeTeste']]);
+    assert.equal(res.matrix[0].screenshot, 'root__light__1440x900.png');
+    assert.equal(res.matrix[0].guideScreenshot, 'root__light__1440x900__guide.png');
+
+    const md = readFileSync(join(dir, res.guide.indexPath), 'utf-8');
+    assert.match(md, /- \*\*1\. Novo item\*\*/);
+    assert.match(md, /- \*\*1\. Clique em Novo item\*\*/);
+    assert.match(md, /- \*\*2\. Informe o título\*\*/);
+    assert.equal(md.includes('ValorSecretoDeTeste'), false);
+    assert.equal(md.includes('[data-testid='), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

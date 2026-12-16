@@ -103,9 +103,56 @@ const normalizeLogin = (login) => {
   return { auto: false, path: login.path, fields: login.fields, submit: login.submit, waitFor: typeof login.waitFor === 'string' ? login.waitFor : null };
 };
 
-const normalizeGuide = (guide, cli = {}) => {
+const normalizeFlowStep = (step, flowIdx, stepIdx) => {
+  if (!isPlainObject(step) || typeof step.selector !== 'string' || !step.selector.trim()) {
+    throw new UxConfigError(`ux.guide.flows[${flowIdx}].steps[${stepIdx}].selector é obrigatório.`);
+  }
+  const action = step.action ?? (step.value !== undefined ? 'fill' : 'click');
+  if (action !== 'click' && action !== 'fill') {
+    throw new UxConfigError(`ux.guide.flows[${flowIdx}].steps[${stepIdx}].action deve ser "click" ou "fill".`);
+  }
+  if (action === 'fill' && typeof step.value !== 'string') {
+    throw new UxConfigError(`ux.guide.flows[${flowIdx}].steps[${stepIdx}].value deve ser um texto para action "fill".`);
+  }
+  if (step.label !== undefined && typeof step.label !== 'string') {
+    throw new UxConfigError(`ux.guide.flows[${flowIdx}].steps[${stepIdx}].label deve ser um texto.`);
+  }
+  if (step.waitFor !== undefined && typeof step.waitFor !== 'string') {
+    throw new UxConfigError(`ux.guide.flows[${flowIdx}].steps[${stepIdx}].waitFor deve ser um seletor.`);
+  }
+  return {
+    action,
+    selector: step.selector.trim(),
+    value: action === 'fill' ? step.value : null,
+    label: step.label?.trim() || null,
+    waitFor: step.waitFor?.trim() || null,
+  };
+};
+
+const normalizeFlow = (flow, i, defaultRoute) => {
+  if (!isPlainObject(flow) || typeof flow.name !== 'string' || !flow.name.trim()) {
+    throw new UxConfigError(`ux.guide.flows[${i}].name é obrigatório.`);
+  }
+  if (flow.description !== undefined && typeof flow.description !== 'string') {
+    throw new UxConfigError(`ux.guide.flows[${i}].description deve ser um texto.`);
+  }
+  if (flow.route !== undefined && (typeof flow.route !== 'string' || !flow.route.trim())) {
+    throw new UxConfigError(`ux.guide.flows[${i}].route deve ser um caminho válido.`);
+  }
+  if (!Array.isArray(flow.steps) || flow.steps.length === 0) {
+    throw new UxConfigError(`ux.guide.flows[${i}].steps deve ser uma lista não vazia.`);
+  }
+  return {
+    name: flow.name.trim(),
+    description: flow.description?.trim() || null,
+    route: flow.route?.trim() || defaultRoute,
+    steps: flow.steps.map((s, j) => normalizeFlowStep(s, i, j)),
+  };
+};
+
+const normalizeGuide = (guide, cli = {}, defaultRoute = '/') => {
   if (guide !== undefined && guide !== null && typeof guide !== 'boolean' && !isPlainObject(guide)) {
-    throw new UxConfigError('ux.guide deve ser booleano ou um objeto ({ outDir, title, splitAfter }).');
+    throw new UxConfigError('ux.guide deve ser booleano ou um objeto ({ outDir, title, splitAfter, routeTitles, flows }).');
   }
   const cfg = isPlainObject(guide) ? guide : {};
   const hasCliGuideOption = cli.guideOut !== undefined || cli.guideTitle !== undefined || cli.guideSplit !== undefined;
@@ -127,11 +174,27 @@ const normalizeGuide = (guide, cli = {}) => {
   if (!Number.isInteger(rawSplit) || rawSplit < 1) {
     throw new UxConfigError('ux.guide.splitAfter (--guide-split) deve ser um número inteiro maior ou igual a 1.');
   }
+  if (cfg.routeTitles !== undefined && !isStringMap(cfg.routeTitles)) {
+    throw new UxConfigError('ux.guide.routeTitles deve mapear rotas para títulos em texto.');
+  }
+  const routeTitles = cfg.routeTitles
+    ? Object.fromEntries(
+        Object.entries(cfg.routeTitles)
+          .map(([k, v]) => [k, v.trim()])
+          .filter(([, v]) => v)
+      )
+    : {};
+  if (cfg.flows !== undefined && !Array.isArray(cfg.flows)) {
+    throw new UxConfigError('ux.guide.flows deve ser uma lista de fluxos.');
+  }
+  const flows = (cfg.flows ?? []).map((f, i) => normalizeFlow(f, i, defaultRoute));
   return {
     enabled,
     outDir: cleanOutDir,
     title: title ? title.trim() : null,
     splitAfter: rawSplit,
+    routeTitles,
+    flows,
   };
 };
 
@@ -160,15 +223,16 @@ export const resolveAuditConfig = (section, cli = {}) => {
   const minTapTarget = ux.minTapTarget ?? 44;
   const minContrast = ux.minContrast ?? 4.5;
   if (typeof minTapTarget !== 'number' || typeof minContrast !== 'number') throw new UxConfigError('ux.minTapTarget e ux.minContrast devem ser números.');
+  const normalizedRoutes = routes.map(normalizeRoute);
   return {
     baseUrl: baseUrl.replace(/\/+$/, ''),
-    routes: routes.map(normalizeRoute),
+    routes: normalizedRoutes,
     themes: selectedThemes,
     viewports: (ux.viewports ?? DEFAULT_VIEWPORTS).map(normalizeViewport),
     login: normalizeLogin(ux.login),
     thresholds: { minTapTarget, minContrast },
     outDir: cli.out ?? ux.outDir ?? '.ux-review',
-    guide: normalizeGuide(ux.guide, cli),
+    guide: normalizeGuide(ux.guide, cli, normalizedRoutes[0].path),
   };
 };
 

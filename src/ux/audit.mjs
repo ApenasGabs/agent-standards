@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { delimiter, join, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { collectPageMetrics, findLoginForm, passwordFieldGone } from './collect.mjs';
+import { cleanHumanLabel, computeCalloutLayout, injectCalloutOverlay, removeCalloutOverlay, selectCalloutControls } from './callouts.mjs';
 import { AUTO_LOGIN_ENV, resolveBrowserEndpoint } from './config.mjs';
 import { evaluateMetrics, evaluateRuntime, markThemesNotApplied, summarize } from './evaluate.mjs';
 import { generateProductGuide } from './guide.mjs';
@@ -187,6 +188,8 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
   const consoleErrors = [];
   let navigation = { ok: true };
   let metrics = null;
+  let guideScreenshot = null;
+  let guideCallouts = [];
   const file = `${slug(route.path)}__${slug(theme.name)}__${viewport.width}x${viewport.height}.png`;
   try {
     await context.addInitScript(applyTheme, themeArgs(theme));
@@ -209,6 +212,23 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
     await page.evaluate(applyThemeDom, themeArgs(theme));
     metrics = await page.evaluate(collectPageMetrics, { maxTexts: 400 });
     await page.screenshot({ path: join(outDir, file), fullPage: true });
+    if (config.guide?.enabled && navigation.ok && metrics) {
+      const selected = selectCalloutControls(metrics.controlMap ?? [], {
+        skipGlobalLandmarks: config.routes.length > 1,
+        requireBbox: true,
+      });
+      const layout = computeCalloutLayout(selected, viewport, metrics.scrollHeight);
+      if (layout.length > 0) {
+        const guideFile = `${slug(route.path)}__${slug(theme.name)}__${viewport.width}x${viewport.height}__guide.png`;
+        await page.evaluate(injectCalloutOverlay, layout);
+        await page.screenshot({ path: join(outDir, guideFile), fullPage: true });
+        await page.evaluate(removeCalloutOverlay);
+        guideScreenshot = guideFile;
+        guideCallouts = layout.map((c) => ({ number: c.number, label: c.label }));
+      } else {
+        guideScreenshot = file;
+      }
+    }
   } catch (err) {
     navigation = { ok: false, reason: firstLine(err) };
   } finally {
@@ -245,7 +265,91 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
         controlMap: metrics.controlMap ?? [],
       }
     : null;
-  return { route: route.path, theme: theme.name, viewport, screenshot: metrics ? file : null, canvas: metrics?.canvas ?? null, signals, findings };
+  return {
+    route: route.path,
+    theme: theme.name,
+    viewport,
+    screenshot: metrics ? file : null,
+    ...(guideScreenshot ? { guideScreenshot, guideCallouts } : {}),
+    canvas: metrics?.canvas ?? null,
+    signals,
+    findings,
+  };
+};
+
+const inspectFlowStepTarget = (selector) => {
+  const el = document.querySelector(selector);
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  const text = (el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 60);
+  return {
+    bbox: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) },
+    text,
+    scrollHeight: Math.max(document.documentElement?.scrollHeight ?? 0, window.innerHeight ?? 0),
+  };
+};
+
+const runGuideFlows = async ({ browser, config, storageState, outDir, headers }) => {
+  const flows = config.guide?.flows ?? [];
+  if (!config.guide?.enabled || flows.length === 0) return [];
+  const theme = config.themes.find((t) => t.name.toLowerCase() === 'light') ?? config.themes[0];
+  const viewport = [...config.viewports].sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0];
+  const results = [];
+
+  for (const flow of flows) {
+    const context = await browser.newContext({
+      viewport: { width: viewport.width, height: viewport.height },
+      hasTouch: viewport.touch,
+      isMobile: viewport.touch,
+      deviceScaleFactor: 1,
+      reducedMotion: 'reduce',
+      ...(theme.colorScheme ? { colorScheme: theme.colorScheme } : {}),
+      ...(storageState ? { storageState } : {}),
+      ...(headers ? { extraHTTPHeaders: headers } : {}),
+    });
+    const stepsOut = [];
+    try {
+      await context.addInitScript(applyTheme, themeArgs(theme));
+      const page = await context.newPage();
+      await page.goto(`${config.baseUrl}${flow.route}`, { waitUntil: 'networkidle', timeout: NAV_TIMEOUT });
+      await page.evaluate(applyThemeDom, themeArgs(theme));
+
+      for (let i = 0; i < flow.steps.length; i++) {
+        const step = flow.steps[i];
+        const stepNumber = i + 1;
+        const target = await page.evaluate(inspectFlowStepTarget, step.selector);
+        const fallbackLabel = step.action === 'fill' ? 'Preencha o campo' : 'Clique no controle destacado';
+        const stepLabel = cleanHumanLabel(step.label) ?? cleanHumanLabel(target?.text) ?? fallbackLabel;
+        const layout =
+          target?.bbox?.w > 0 && target?.bbox?.h > 0
+            ? computeCalloutLayout([{ number: stepNumber, label: stepLabel, bbox: target.bbox }], viewport, target.scrollHeight)
+            : [];
+
+        if (layout.length > 0) await page.evaluate(injectCalloutOverlay, layout);
+        const shotFile = `flow__${slug(flow.name)}__step-${stepNumber}.png`;
+        await page.screenshot({ path: join(outDir, shotFile), fullPage: true });
+        if (layout.length > 0) await page.evaluate(removeCalloutOverlay);
+
+        if (step.action === 'fill') await page.fill(step.selector, step.value, { timeout: SELECTOR_TIMEOUT });
+        else await page.click(step.selector, { timeout: SELECTOR_TIMEOUT });
+
+        if (step.waitFor) await page.waitForSelector(step.waitFor, { timeout: SELECTOR_TIMEOUT });
+        else await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => {
+          // Aguardo breve opcional para estabilizar a tela após a ação.
+        });
+
+        stepsOut.push({ number: stepNumber, label: stepLabel, screenshot: shotFile });
+      }
+      results.push({ name: flow.name, description: flow.description, route: flow.route, viewport, theme: theme.name, steps: stepsOut });
+    } finally {
+      await context.close();
+    }
+  }
+
+  return results;
 };
 
 /**
@@ -298,6 +402,7 @@ export const runUxAudit = async ({ target, config, env = process.env, local = fa
   const browser = injected ?? (await openBrowser(client.playwright, { endpoint: resolveBrowserEndpoint(env), local }));
   const within = guard(browser, client.version);
   const matrix = [];
+  let flows = [];
   try {
     const headers = bypassHeaders(env);
     let storageState = null;
@@ -318,6 +423,9 @@ export const runUxAudit = async ({ target, config, env = process.env, local = fa
         }
       }
     }
+    if (config.guide?.enabled && (config.guide.flows?.length ?? 0) > 0) {
+      flows = await within(runGuideFlows({ browser, config, storageState, outDir, headers }), 'Os fluxos do guia');
+    }
   } finally {
     if (!injected) {
       await within(browser.close(), 'O fechamento do navegador', 10_000).catch(() => {
@@ -333,6 +441,7 @@ export const runUxAudit = async ({ target, config, env = process.env, local = fa
     thresholds: config.thresholds,
     matrix: markThemesNotApplied(matrix),
     summary: summarize(matrix),
+    ...(flows.length > 0 ? { flows } : {}),
   };
   const reportPath = join(outDir, UX_REPORT_FILE);
   const markdownPath = join(outDir, UX_MARKDOWN_FILE);

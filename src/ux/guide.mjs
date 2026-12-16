@@ -1,12 +1,12 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { cleanHumanLabel, GLOBAL_LANDMARKS, selectCalloutControls } from './callouts.mjs';
 import { UxConfigError } from './config.mjs';
 
 export const GUIDE_INDEX_FILE = 'README.md';
 export const GUIDE_ASSETS_DIR = 'assets';
 export const GUIDE_FEATURES_DIR = 'features';
 
-const GLOBAL_LANDMARKS = new Set(['banner', 'navigation', 'contentinfo']);
 const VIEWPORT_LABEL = { desktop: 'Desktop', tablet: 'Tablet', mobile: 'Mobile' };
 const INPUT_TYPE_LABEL = {
   email: 'E-mail',
@@ -69,22 +69,6 @@ const escapeMd = (text) =>
     .replace(/\r?\n+/g, ' ')
     .trim();
 
-const looksTechnical = (text) => {
-  if (!text) return true;
-  const trimmed = text.trim();
-  if (trimmed.length < 2 || trimmed.length > 80) return true;
-  if (/^[#.[][\w-]+/.test(trimmed)) return true;
-  if (/^(div|span|button|input|a|nav|header|footer|section|main)(\.|#|\[)/i.test(trimmed)) return true;
-  if (/https?:\/\//i.test(trimmed)) return true;
-  return false;
-};
-
-const cleanHumanLabel = (text) => {
-  if (typeof text !== 'string') return null;
-  const normalized = text.replace(/\s+/g, ' ').trim();
-  return looksTechnical(normalized) ? null : normalized;
-};
-
 const inferAppTitle = (targetDir, guideTitle, matrix) => {
   if (guideTitle) return guideTitle;
   const pkgPath = join(targetDir, 'package.json');
@@ -106,8 +90,10 @@ const inferAppTitle = (targetDir, guideTitle, matrix) => {
   return 'Aplicação';
 };
 
-const inferFeatureTitle = (routeConfig, entries, appTitle) => {
+const inferFeatureTitle = (routeConfig, entries, appTitle, routeTitles = {}) => {
   if (routeConfig?.title) return routeConfig.title;
+  const routePath = routeConfig?.path ?? entries[0]?.route;
+  if (routePath && routeTitles[routePath]) return routeTitles[routePath];
   const heading = entries.find((e) => cleanHumanLabel(e.signals?.heading))?.signals?.heading;
   if (heading) return heading.trim();
   const pageTitle = entries.find((e) => e.signals?.pageTitle)?.signals?.pageTitle;
@@ -153,14 +139,15 @@ const copyAsset = (auditOutDir, assetsDir, sourceFile, targetFile) => {
 const buildVisualsForRoute = ({ entries, routeSlug, auditOutDir, assetsDir }) => {
   const byViewport = new Map();
   for (const entry of entries) {
-    if (!entry.screenshot) continue;
-    const srcPath = join(auditOutDir, entry.screenshot);
+    const sourceFile = entry.guideScreenshot ?? entry.screenshot;
+    if (!sourceFile) continue;
+    const srcPath = join(auditOutDir, sourceFile);
     if (!existsSync(srcPath)) continue;
     const vpKey = viewportName(entry.viewport);
     const group = byViewport.get(vpKey) ?? { viewport: entry.viewport, candidates: [] };
     group.candidates.push({
       name: entry.theme,
-      sourceFile: entry.screenshot,
+      sourceFile,
       assetName: `${routeSlug}-${toSlug(vpKey, 'screen')}-${toSlug(entry.theme, 'default')}.png`,
       applied: isThemeApplied(entry),
     });
@@ -243,7 +230,7 @@ const extractRouteDetails = (entries, globalNavKeys) => {
   const primaryEntry =
     [...entries].sort((a, b) => (b.viewport?.width ?? 0) - (a.viewport?.width ?? 0)).find((e) => e.signals) ?? entries[0];
   const signals = primaryEntry?.signals;
-  if (!signals) return { actions: [], inputs: [] };
+  if (!signals) return { actions: [], inputs: [], callouts: primaryEntry?.guideCallouts ?? [] };
 
   const rawActions = [];
   for (const ctrl of signals.controlMap ?? []) {
@@ -272,10 +259,17 @@ const extractRouteDetails = (entries, globalNavKeys) => {
     seenInputs.add(key);
     inputs.push(item);
   }
-  return { actions, inputs: inputs.slice(0, 12) };
+  const callouts =
+    primaryEntry?.guideCallouts?.length > 0
+      ? primaryEntry.guideCallouts
+      : selectCalloutControls(signals.controlMap ?? [], { globalNavKeys });
+  return { actions, inputs: inputs.slice(0, 12), callouts };
 };
 
 const buildHowToUseSteps = (feature) => {
+  if (feature.callouts?.length > 0) {
+    return feature.callouts.map((c) => `**${c.number}. ${escapeMd(c.label)}**`);
+  }
   const steps = [`Acesse **${feature.title}** pelo menu da aplicação.`];
   if (feature.inputs.length > 0) {
     const sample = feature.inputs
@@ -317,8 +311,14 @@ const renderFeatureSection = (feature, { headingLevel, assetPrefix, includeBackL
   }
 
   lines.push(`${sub} Como usar`, '');
-  for (const [idx, step] of buildHowToUseSteps(feature).entries()) {
-    lines.push(`${idx + 1}. ${step}`);
+  if (feature.callouts?.length > 0) {
+    for (const step of buildHowToUseSteps(feature)) {
+      lines.push(`- ${step}`);
+    }
+  } else {
+    for (const [idx, step] of buildHowToUseSteps(feature).entries()) {
+      lines.push(`${idx + 1}. ${step}`);
+    }
   }
   lines.push('');
 
@@ -341,7 +341,22 @@ const renderFeatureSection = (feature, { headingLevel, assetPrefix, includeBackL
   return lines.join('\n').trimEnd() + '\n';
 };
 
-const renderSingleFileGuide = ({ appTitle, globalNav, features }) => {
+const renderFlowSection = (flow, { headingLevel, assetPrefix, includeBackLink }) => {
+  const h = '#'.repeat(headingLevel);
+  const lines = [];
+  if (includeBackLink) lines.push(`[← Voltar ao índice](../${GUIDE_INDEX_FILE})`, '');
+  lines.push(`${h} ${escapeMd(flow.name)}`, '');
+  if (flow.description) lines.push(flow.description, '');
+  for (const step of flow.steps) {
+    lines.push(`- **${step.number}. ${escapeMd(step.label)}**`, '');
+    if (step.asset) {
+      lines.push(`![${escapeMd(`${flow.name} — Passo ${step.number}`)}](${assetPrefix}/${step.asset})`, '');
+    }
+  }
+  return lines.join('\n').trimEnd() + '\n';
+};
+
+const renderSingleFileGuide = ({ appTitle, globalNav, features, flows }) => {
   const lines = [
     `# Guia de Uso — ${appTitle}`,
     '',
@@ -352,16 +367,22 @@ const renderSingleFileGuide = ({ appTitle, globalNav, features }) => {
     ...features.map((f) => `- [${escapeMd(f.title)}](#${f.anchor})`),
     '',
   ];
+  if (flows.length > 0) {
+    lines.push('## Fluxos guiados', '', ...flows.map((f) => `- [${escapeMd(f.name)}](#${f.anchor})`), '');
+  }
   if (globalNav.length > 0) {
     lines.push('## Navegação principal', '', `Disponível em toda a aplicação: ${globalNav.map((n) => `**${n}**`).join(' · ')}.`, '');
   }
   for (const feature of features) {
     lines.push('---', '', renderFeatureSection(feature, { headingLevel: 2, assetPrefix: `./${GUIDE_ASSETS_DIR}`, includeBackLink: false }).trimEnd(), '');
   }
+  for (const flow of flows) {
+    lines.push('---', '', renderFlowSection(flow, { headingLevel: 2, assetPrefix: `./${GUIDE_ASSETS_DIR}`, includeBackLink: false }).trimEnd(), '');
+  }
   return lines.join('\n').trimEnd() + '\n';
 };
 
-const renderSplitIndexGuide = ({ appTitle, globalNav, features }) => {
+const renderSplitIndexGuide = ({ appTitle, globalNav, features, flows }) => {
   const lines = [
     `# Guia de Uso — ${appTitle}`,
     '',
@@ -379,6 +400,16 @@ const renderSplitIndexGuide = ({ appTitle, globalNav, features }) => {
     ...features.map((f) => `| [${escapeMd(f.title)}](./${GUIDE_FEATURES_DIR}/${f.slug}.md) | ${escapeMd(f.description)} |`),
     ''
   );
+  if (flows.length > 0) {
+    lines.push(
+      '## Fluxos guiados',
+      '',
+      '| Fluxo | Descrição |',
+      '|---|---|',
+      ...flows.map((f) => `| [${escapeMd(f.name)}](./${GUIDE_FEATURES_DIR}/${f.slug}.md) | ${escapeMd(f.description ?? `Passo a passo de ${f.name}.`)} |`),
+      ''
+    );
+  }
   return lines.join('\n').trimEnd() + '\n';
 };
 
@@ -436,15 +467,27 @@ export const generateProductGuide = ({ targetDir, auditOutDir, config, result })
     return count === 0 ? base : `${base}-${count}`;
   };
 
+  const routeTitles = config.guide.routeTitles ?? {};
   const features = routeGroups.map((group) => {
-    const title = inferFeatureTitle(group.routeConfig, group.entries, appTitle);
+    const title = inferFeatureTitle(group.routeConfig, group.entries, appTitle, routeTitles);
     const baseSlug = toSlug(group.path === '/' ? 'inicio' : group.path, 'inicio');
     const slug = uniqueSlug(baseSlug);
     const anchor = uniqueGithubAnchor(toGithubAnchor(title, slug));
     const description = inferFeatureDescription(group.routeConfig, group.entries, title);
     const visuals = buildVisualsForRoute({ entries: group.entries, routeSlug: slug, auditOutDir, assetsDir });
-    const { actions, inputs } = extractRouteDetails(group.entries, globalNavKeys);
-    return { path: group.path, slug, anchor, title, description, visuals, actions, inputs };
+    const { actions, inputs, callouts } = extractRouteDetails(group.entries, globalNavKeys);
+    return { path: group.path, slug, anchor, title, description, visuals, actions, inputs, callouts };
+  });
+
+  const flows = (result.flows ?? []).map((flow) => {
+    const slug = uniqueSlug(`fluxo-${toSlug(flow.name, 'fluxo')}`);
+    const anchor = uniqueGithubAnchor(toGithubAnchor(flow.name, slug));
+    const steps = (flow.steps ?? []).map((step) => {
+      const targetName = `${slug}-passo-${step.number}.png`;
+      const asset = copyAsset(auditOutDir, assetsDir, step.screenshot, targetName);
+      return { number: step.number, label: step.label, asset };
+    });
+    return { name: flow.name, description: flow.description ?? null, slug, anchor, steps };
   });
 
   const mode = features.length > config.guide.splitAfter ? 'split' : 'single';
@@ -454,7 +497,7 @@ export const generateProductGuide = ({ targetDir, auditOutDir, config, result })
   if (mode === 'split') {
     const featuresDir = join(guideDir, GUIDE_FEATURES_DIR);
     mkdirSync(featuresDir, { recursive: true });
-    writeFileSync(indexPath, renderSplitIndexGuide({ appTitle, globalNav, features }), 'utf-8');
+    writeFileSync(indexPath, renderSplitIndexGuide({ appTitle, globalNav, features, flows }), 'utf-8');
     for (const feature of features) {
       const featurePath = join(featuresDir, `${feature.slug}.md`);
       writeFileSync(
@@ -464,11 +507,23 @@ export const generateProductGuide = ({ targetDir, auditOutDir, config, result })
       );
       files.push(relative(targetDir, featurePath));
     }
+    for (const flow of flows) {
+      const flowPath = join(featuresDir, `${flow.slug}.md`);
+      writeFileSync(
+        flowPath,
+        renderFlowSection(flow, { headingLevel: 1, assetPrefix: `../${GUIDE_ASSETS_DIR}`, includeBackLink: true }),
+        'utf-8'
+      );
+      files.push(relative(targetDir, flowPath));
+    }
   } else {
-    writeFileSync(indexPath, renderSingleFileGuide({ appTitle, globalNav, features }), 'utf-8');
+    writeFileSync(indexPath, renderSingleFileGuide({ appTitle, globalNav, features, flows }), 'utf-8');
   }
 
-  const assets = features.flatMap((f) => f.visuals.flatMap((v) => v.themes.map((t) => relative(targetDir, join(assetsDir, t.file)))));
+  const assets = [
+    ...features.flatMap((f) => f.visuals.flatMap((v) => v.themes.map((t) => relative(targetDir, join(assetsDir, t.file))))),
+    ...flows.flatMap((f) => f.steps.filter((s) => s.asset).map((s) => relative(targetDir, join(assetsDir, s.asset)))),
+  ];
 
   return {
     mode,
@@ -476,6 +531,7 @@ export const generateProductGuide = ({ targetDir, auditOutDir, config, result })
     indexPath: relative(targetDir, indexPath),
     outDir: relative(targetDir, guideDir),
     featureCount: features.length,
+    flowCount: flows.length,
     files,
     assets,
   };
