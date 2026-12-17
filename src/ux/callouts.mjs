@@ -1,6 +1,6 @@
 export const MAX_GUIDE_CALLOUTS = 6;
 export const CALLOUT_BADGE_SIZE = 28;
-export const GLOBAL_LANDMARKS = new Set(['banner', 'navigation', 'contentinfo']);
+export const GLOBAL_LANDMARKS = new Set(['banner', 'navigation', 'contentinfo', 'header', 'nav', 'footer']);
 
 const BADGE_MARGIN = 6;
 const EDGE_PAD = 6;

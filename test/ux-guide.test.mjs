@@ -614,3 +614,171 @@ test('runUxAudit: captura print limpo e print anotado com overlay + executa flux
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('selectCalloutControls e generateProductGuide: reconhecem landmarks HTML5 (header, nav, footer)', () => {
+  const dir = makeTempDir();
+  try {
+    const auditOutDir = join(dir, '.ux-review');
+    mkdirSync(auditOutDir, { recursive: true });
+    writeFakePng(auditOutDir, 'lista__light__1440x900.png');
+    writeFakePng(auditOutDir, 'estoque__light__1440x900.png');
+
+    const controls = [
+      { role: 'button', visibleText: 'Lista', region: { landmark: 'nav' }, aboveFold: true, bbox: { x: 100, y: 10, w: 70, h: 36 } },
+      { role: 'button', visibleText: 'Alarmes', region: { landmark: 'header' }, aboveFold: true, bbox: { x: 1300, y: 10, w: 80, h: 36 } },
+      { role: 'link', visibleText: 'Autor', region: { landmark: 'footer' }, aboveFold: false, bbox: { x: 600, y: 860, w: 80, h: 24 } },
+      { role: 'button', visibleText: 'Escanear Nota', region: { landmark: 'main' }, aboveFold: true, bbox: { x: 400, y: 90, w: 120, h: 36 } },
+    ];
+    const selected = selectCalloutControls(controls, { skipGlobalLandmarks: true, requireBbox: true });
+    assert.deepEqual(
+      selected.map((s) => `${s.number}.${s.label}`),
+      ['1.Escanear Nota']
+    );
+
+    const config = resolveAuditConfig(
+      { baseUrl: 'https://app.test', routes: ['/lista', '/estoque'] },
+      { guide: true, guideTitle: 'Meu Estoque' }
+    );
+    const vp = { name: 'desktop', width: 1440, height: 900, touch: false };
+    const result = {
+      matrix: [
+        {
+          route: '/lista',
+          theme: 'light',
+          viewport: vp,
+          screenshot: 'lista__light__1440x900.png',
+          signals: { heading: 'Lista', controlMap: controls, inputs: [] },
+          findings: [],
+        },
+        {
+          route: '/estoque',
+          theme: 'light',
+          viewport: vp,
+          screenshot: 'estoque__light__1440x900.png',
+          signals: {
+            heading: 'Estoque',
+            controlMap: [
+              { role: 'button', visibleText: 'Lista', region: { landmark: 'nav' }, aboveFold: true, bbox: { x: 100, y: 10, w: 70, h: 36 } },
+              { role: 'button', visibleText: 'Alarmes', region: { landmark: 'header' }, aboveFold: true, bbox: { x: 1300, y: 10, w: 80, h: 36 } },
+              { role: 'button', visibleText: 'Novo produto', region: { landmark: 'main' }, aboveFold: true, bbox: { x: 1200, y: 90, w: 120, h: 36 } },
+            ],
+            inputs: [],
+          },
+          findings: [],
+        },
+      ],
+    };
+
+    const guide = generateProductGuide({ targetDir: dir, auditOutDir, config, result });
+    const md = readFileSync(join(dir, guide.indexPath), 'utf-8');
+    assert.match(md, /## Navegação principal/);
+    assert.match(md, /\*\*Lista\*\*/);
+    assert.match(md, /\*\*Alarmes\*\*/);
+    assert.match(md, /- \*\*1\. Escanear Nota\*\*/);
+    assert.match(md, /- \*\*1\. Novo produto\*\*/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runUxAudit: runGuideFlows aguarda route.waitFor e step.selector antes do print do passo', async () => {
+  const dir = makeTempDir();
+  const flowEvents = [];
+  const fakeBrowser = {
+    newContext: async () => ({
+      addInitScript: async () => {},
+      newPage: async () => ({
+        on: () => {},
+        goto: async () => ({ status: () => 200 }),
+        url: () => 'https://app.test/lista',
+        click: async (sel) => flowEvents.push(`click:${sel}`),
+        fill: async (sel) => flowEvents.push(`fill:${sel}`),
+        waitForSelector: async (sel) => flowEvents.push(`wait:${sel}`),
+        waitForTimeout: async () => flowEvents.push('settle'),
+        waitForLoadState: async () => {},
+        evaluate: async (fn, arg) => {
+          const src = fn.toString();
+          if (src.includes('maxTexts')) {
+            return {
+              htmlLang: 'pt-BR',
+              pageTitle: 'Lista',
+              heading: 'Lista',
+              metaDescription: null,
+              leadText: null,
+              canvas: 'rgb(255, 255, 255)',
+              hasPasswordField: false,
+              scrollWidth: 1440,
+              scrollHeight: 900,
+              innerWidth: 1440,
+              innerHeight: 900,
+              widest: null,
+              targets: [],
+              unnamed: [],
+              imagesWithoutAlt: [],
+              texts: [],
+              controlMap: [],
+              crampedTargets: [],
+              stickyHeader: null,
+              inputs: [],
+              nestedCards: [],
+              genericButtons: [],
+              disabledWithoutReason: [],
+            };
+          }
+          if (src.includes('querySelector')) {
+            flowEvents.push(`inspect:${arg}`);
+            return { bbox: { x: 40, y: 120, w: 120, h: 40 }, text: 'Abrir', scrollHeight: 900 };
+          }
+          return undefined;
+        },
+        screenshot: async ({ path }) => {
+          const name = path.split('/').pop();
+          if (name.startsWith('flow__')) flowEvents.push(`shot:${name}`);
+          writeFileSync(path, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+        },
+      }),
+      close: async () => {},
+    }),
+    close: async () => {},
+  };
+
+  try {
+    const config = resolveAuditConfig(
+      {
+        baseUrl: 'https://app.test',
+        routes: [{ path: '/lista', waitFor: '[data-testid=list-ready]' }],
+        themes: [{ name: 'light' }],
+        viewports: [{ name: 'desktop', width: 1440, height: 900 }],
+        guide: {
+          enabled: true,
+          title: 'AppDemo',
+          flows: [
+            {
+              name: 'Abrir painel',
+              route: '/lista',
+              steps: [
+                { action: 'click', selector: '[data-testid=open-panel]', label: 'Abrir painel', waitFor: '[data-testid=panel]' },
+              ],
+            },
+          ],
+        },
+      },
+      { guide: true }
+    );
+
+    await runUxAudit({ target: dir, config, browser: fakeBrowser });
+    const flowStart = flowEvents.indexOf('wait:[data-testid=open-panel]');
+    assert.equal(flowStart > 0, true, 'deve aguardar step.selector antes do inspect/shot');
+    assert.deepEqual(flowEvents.slice(flowStart - 1), [
+      'wait:[data-testid=list-ready]',
+      'wait:[data-testid=open-panel]',
+      'inspect:[data-testid=open-panel]',
+      'shot:flow__Abrir-painel__step-1.png',
+      'click:[data-testid=open-panel]',
+      'wait:[data-testid=panel]',
+      'settle',
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
