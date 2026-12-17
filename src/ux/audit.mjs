@@ -190,6 +190,7 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
   let metrics = null;
   let guideScreenshot = null;
   let guideCallouts = [];
+  let guideAnnotated = false;
   const file = `${slug(route.path)}__${slug(theme.name)}__${viewport.width}x${viewport.height}.png`;
   try {
     await context.addInitScript(applyTheme, themeArgs(theme));
@@ -213,20 +214,37 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
     metrics = await page.evaluate(collectPageMetrics, { maxTexts: 400 });
     await page.screenshot({ path: join(outDir, file), fullPage: true });
     if (config.guide?.enabled && navigation.ok && metrics) {
-      const selected = selectCalloutControls(metrics.controlMap ?? [], {
+      let selected = selectCalloutControls(metrics.controlMap ?? [], {
         skipGlobalLandmarks: config.routes.length > 1,
         requireBbox: true,
+        viewport,
       });
+      if (selected.length === 0 && config.routes.length > 1) {
+        selected = selectCalloutControls(metrics.controlMap ?? [], {
+          skipGlobalLandmarks: false,
+          requireBbox: true,
+          viewport,
+        });
+      }
       const layout = computeCalloutLayout(selected, viewport, metrics.scrollHeight);
+      guideAnnotated = true;
       if (layout.length > 0) {
         const guideFile = `${slug(route.path)}__${slug(theme.name)}__${viewport.width}x${viewport.height}__guide.png`;
         await page.evaluate(injectCalloutOverlay, layout);
-        await page.screenshot({ path: join(outDir, guideFile), fullPage: true });
-        await page.evaluate(removeCalloutOverlay);
+        try {
+          await page.screenshot({ path: join(outDir, guideFile), fullPage: true });
+        } finally {
+          try {
+            await page.evaluate(removeCalloutOverlay);
+          } catch {
+            // A página pode já ter sido encerrada após falha na captura.
+          }
+        }
         guideScreenshot = guideFile;
         guideCallouts = layout.map((c) => ({ number: c.number, label: c.label }));
       } else {
         guideScreenshot = file;
+        guideCallouts = [];
       }
     }
   } catch (err) {
@@ -270,25 +288,43 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
     theme: theme.name,
     viewport,
     screenshot: metrics ? file : null,
-    ...(guideScreenshot ? { guideScreenshot, guideCallouts } : {}),
+    ...(guideAnnotated ? { guideScreenshot, guideCallouts } : {}),
     canvas: metrics?.canvas ?? null,
     signals,
     findings,
   };
 };
 
-const inspectFlowStepTarget = (selector) => {
+export const inspectFlowStepTarget = (selector) => {
   const el = document.querySelector(selector);
   if (!el) return null;
   const rect = el.getBoundingClientRect();
+  let isFixed = false;
+  for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+    if (typeof getComputedStyle === 'function' && getComputedStyle(node).position === 'fixed') {
+      isFixed = true;
+      break;
+    }
+  }
+  const offsetX = isFixed ? 0 : (window.scrollX || 0);
+  const offsetY = isFixed ? 0 : (window.scrollY || 0);
   const text = (el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '')
     .trim()
     .replace(/\s+/g, ' ')
     .slice(0, 60);
   return {
-    bbox: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) },
+    bbox: {
+      x: Math.round(rect.left + offsetX),
+      y: Math.round(rect.top + offsetY),
+      w: Math.round(rect.width),
+      h: Math.round(rect.height),
+    },
     text,
-    scrollHeight: Math.max(document.documentElement?.scrollHeight ?? 0, window.innerHeight ?? 0),
+    scrollHeight: Math.max(
+      document.documentElement?.scrollHeight ?? 0,
+      document.body?.scrollHeight ?? 0,
+      window.innerHeight ?? 0
+    ),
   };
 };
 
@@ -298,8 +334,18 @@ const runGuideFlows = async ({ browser, config, storageState, outDir, headers })
   const theme = config.themes.find((t) => t.name.toLowerCase() === 'light') ?? config.themes[0];
   const viewport = [...config.viewports].sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0];
   const results = [];
+  const usedFlowSlugs = new Set();
 
   for (const flow of flows) {
+    const baseFlowSlug = slug(flow.name);
+    let flowSlug = baseFlowSlug;
+    let suffix = 2;
+    while (usedFlowSlugs.has(flowSlug)) {
+      flowSlug = `${baseFlowSlug}-${suffix}`;
+      suffix += 1;
+    }
+    usedFlowSlugs.add(flowSlug);
+
     const context = await browser.newContext({
       viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch,
@@ -320,6 +366,13 @@ const runGuideFlows = async ({ browser, config, storageState, outDir, headers })
       for (let i = 0; i < flow.steps.length; i++) {
         const step = flow.steps[i];
         const stepNumber = i + 1;
+        if (page.waitForSelector) {
+          try {
+            await page.waitForSelector(step.selector, { state: 'visible', timeout: SELECTOR_TIMEOUT });
+          } catch {
+            // Caso o elemento não fique visível a tempo, a ação abaixo reportará o erro completo.
+          }
+        }
         const target = await page.evaluate(inspectFlowStepTarget, step.selector);
         const fallbackLabel = step.action === 'fill' ? 'Preencha o campo' : 'Clique no controle destacado';
         const stepLabel = cleanHumanLabel(step.label) ?? cleanHumanLabel(target?.text) ?? fallbackLabel;
@@ -328,10 +381,19 @@ const runGuideFlows = async ({ browser, config, storageState, outDir, headers })
             ? computeCalloutLayout([{ number: stepNumber, label: stepLabel, bbox: target.bbox }], viewport, target.scrollHeight)
             : [];
 
+        const shotFile = `flow__${flowSlug}__step-${stepNumber}.png`;
         if (layout.length > 0) await page.evaluate(injectCalloutOverlay, layout);
-        const shotFile = `flow__${slug(flow.name)}__step-${stepNumber}.png`;
-        await page.screenshot({ path: join(outDir, shotFile), fullPage: true });
-        if (layout.length > 0) await page.evaluate(removeCalloutOverlay);
+        try {
+          await page.screenshot({ path: join(outDir, shotFile), fullPage: true });
+        } finally {
+          if (layout.length > 0) {
+            try {
+              await page.evaluate(removeCalloutOverlay);
+            } catch {
+              // Ignora erro na remoção do overlay se a página já tiver sido fechada.
+            }
+          }
+        }
 
         if (step.action === 'fill') await page.fill(step.selector, step.value, { timeout: SELECTOR_TIMEOUT });
         else await page.click(step.selector, { timeout: SELECTOR_TIMEOUT });

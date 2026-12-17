@@ -152,17 +152,27 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
   };
 
   // Mapa espacial-funcional de controles: alimenta a análise de coesão funcional e proximidade.
+  const scrollX = window.scrollX || 0;
+  const scrollY = window.scrollY || 0;
   const controlMap = interactive.slice(0, maxControls).map((el) => {
     const rect = el.getBoundingClientRect();
     const st = getComputedStyle(el);
+    const region = findRegion(el);
+    const offsetX = region.position === 'fixed' ? 0 : scrollX;
+    const offsetY = region.position === 'fixed' ? 0 : scrollY;
+    const bx = Math.round(rect.left + offsetX);
+    const by = Math.round(rect.top + offsetY);
+    const bw = Math.round(rect.width);
+    const bh = Math.round(rect.height);
     const rawVisible = typeof el.innerText === 'string' ? el.innerText : el.textContent || '';
     const visibleText = rawVisible.trim().replace(/\s+/g, ' ').slice(0, 50);
     const ownText = (el.textContent || '').trim();
     const name = accessibleName(el).replace(/\s+/g, ' ').slice(0, 60);
     const parentText = (el.parentElement?.textContent || '').trim();
     const inline = el.tagName === 'A' && st.display === 'inline' && parentText.length > ownText.length + 10;
-    const cx = Math.round(rect.left + rect.width / 2);
-    const cy = Math.round(rect.top + rect.height / 2);
+    const cx = Math.round(bx + rect.width / 2);
+    const cy = Math.round(by + rect.height / 2);
+    const viewCy = Math.round(rect.top + rect.height / 2);
     return {
       selector: describe(el),
       role: el.getAttribute('role') || el.tagName.toLowerCase(),
@@ -172,11 +182,11 @@ export const collectPageMetrics = ({ maxTexts = 400, maxControls = 150 } = {}) =
       isIconOnly: Boolean(el.querySelector('svg') && !visibleText),
       disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
       hasReason: Boolean(el.getAttribute('aria-describedby') || el.getAttribute('aria-errormessage') || el.getAttribute('title')),
-      bbox: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height), cx, cy },
+      bbox: { x: bx, y: by, w: bw, h: bh, cx, cy },
       inline,
       aboveFold: rect.top < window.innerHeight && rect.bottom > 0,
-      inThumbZone: cy >= window.innerHeight * 0.5 && cy <= window.innerHeight,
-      region: findRegion(el),
+      inThumbZone: viewCy >= window.innerHeight * 0.5 && viewCy <= window.innerHeight,
+      region,
       group: getGroupId(el),
       fontSize: parseFloat(st.fontSize),
     };
