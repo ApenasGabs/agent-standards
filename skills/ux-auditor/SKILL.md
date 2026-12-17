@@ -103,9 +103,10 @@ When the goal is to publish a **GitHub-ready visual user manual** (without techn
    ```bash
    npx @apenasgabs/agent-standards ux-audit --url <URL> --routes /,/inventory --guide
    ```
-   - Generates `docs/guide/README.md` + `docs/guide/assets/*.png` with relative paths ready to commit/PR on GitHub (automatic light/dark `<picture>` elements and collapsible `<details>` for secondary viewports).
+   - Generates `docs/guide/README.md` + `docs/guide/assets/*.png` with relative paths ready to commit/PR on GitHub (numbered visual callouts synchronized 1-to-1 with **How to use**, automatic light/dark `<picture>` elements, and collapsible `<details>` for secondary viewports).
+   - Optionally configure `ux.guide.routeTitles` (friendly section titles per route) and `ux.guide.flows` (multi-step `click`/`fill` walkthroughs with annotated screenshots per step) in `agent.config.json`; falls back 100% automatically when omitted.
    - Up to `6` routes (`--guide-split`) outputs a **single file**; above that threshold, it automatically splits into `README.md` (index) + `features/<slug>.md`.
-2. **Semantic enrichment (optional):** using the screenshots and app flow, refine the descriptions and **How to use** steps in natural product language while **preserving all relative image paths and never adding technical data** (no CSS selectors, `ruleId`, severities, console errors, or commit hashes).
+2. **Semantic enrichment (optional):** using the screenshots and app flow, refine the descriptions and **How to use** steps in natural product language while **preserving all relative image paths, callout numbering, and never adding technical data** (no private IPs, internal URLs, CSS selectors, `ruleId`, severities, console errors, or commit hashes).
 
 ## When to Use `ux-auditor` vs. `ux-reviewer`
 

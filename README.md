@@ -210,6 +210,8 @@ Pass `--guide` to `ux-audit` to generate a clean visual product guide (`docs/gui
 npx @apenasgabs/agent-standards ux-audit --url https://app.example.dev --routes /,/inventory --guide
 ```
 
+- **Numbered visual callouts (1-to-1 sync)**: highlights up to 6 primary actions per screen directly on guide screenshots using collision-free numbered badges (`1`, `2`, `3`...) synchronized with the Markdown **How to use** steps, while keeping clean audit screenshots untouched.
+- **Friendly route titles & guided flows**: optionally configure `ux.guide.routeTitles` (overrides dynamic empty-state headings) and `ux.guide.flows` (multi-step `click`/`fill` sequences with one annotated screenshot per step) in `agent.config.json`, with 100% automatic fallback and zero private IPs or technical data leaked.
 - **Single file by default**; automatically splits into `README.md` + `features/<slug>.md` when routes exceed `6` (`--guide-split <n>`).
 - **Native GitHub rendering**: uses `<picture>` with `prefers-color-scheme` for light/dark screenshots and collapsible `<details>` for secondary viewports.
 
