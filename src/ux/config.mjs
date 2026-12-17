@@ -180,8 +180,8 @@ const normalizeGuide = (guide, cli = {}, defaultRoute = '/') => {
   const routeTitles = cfg.routeTitles
     ? Object.fromEntries(
         Object.entries(cfg.routeTitles)
-          .map(([k, v]) => [k, v.trim()])
-          .filter(([, v]) => v)
+          .map(([k, v]) => [k.trim(), v.trim()])
+          .filter(([k, v]) => k && v)
       )
     : {};
   if (cfg.flows !== undefined && !Array.isArray(cfg.flows)) {

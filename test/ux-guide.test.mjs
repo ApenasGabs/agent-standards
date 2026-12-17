@@ -3,8 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { runUxAudit } from '../src/ux/audit.mjs';
-import { CALLOUT_BADGE_SIZE, computeCalloutLayout, selectCalloutControls } from '../src/ux/callouts.mjs';
+import { inspectFlowStepTarget, runUxAudit } from '../src/ux/audit.mjs';
+import {
+  CALLOUT_BADGE_SIZE,
+  computeCalloutLayout,
+  hasPrivateOrInternalEndpoint,
+  sanitizePublicText,
+  selectCalloutControls,
+} from '../src/ux/callouts.mjs';
 import { resolveAuditConfig, UxConfigError } from '../src/ux/config.mjs';
 import { generateProductGuide } from '../src/ux/guide.mjs';
 
@@ -615,52 +621,94 @@ test('runUxAudit: captura print limpo e print anotado com overlay + executa flux
   }
 });
 
-test('selectCalloutControls e generateProductGuide: reconhecem landmarks HTML5 (header, nav, footer)', () => {
+test('computeCalloutLayout: resolve barras compactas em mobile 375px sem sobreposição de badges ou controles', () => {
+  const viewport = { width: 375, height: 812 };
+  const controls = Array.from({ length: 6 }, (_, i) => ({
+    number: i + 1,
+    label: `Ação ${i + 1}`,
+    bbox: { x: 10 + i * 56, y: 12, w: 48, h: 36 },
+  }));
+  const layout = computeCalloutLayout(controls, viewport, 812);
+  assert.equal(layout.length, 6);
+
+  for (const item of layout) {
+    assert.equal(item.badge.x >= 6, true, `badge ${item.number} vazou à esquerda`);
+    assert.equal(item.badge.y >= 6, true, `badge ${item.number} vazou no topo`);
+    assert.equal(item.badge.x + CALLOUT_BADGE_SIZE <= viewport.width - 6, true, `badge ${item.number} vazou à direita`);
+    assert.equal(item.badge.y + CALLOUT_BADGE_SIZE <= viewport.height - 6, true, `badge ${item.number} vazou embaixo`);
+    for (const targetItem of layout) {
+      const a = item.badge;
+      const t = targetItem.target;
+      const coversButton = a.x < t.x + t.w && a.x + a.w > t.x && a.y < t.y + t.h && a.y + a.h > t.y;
+      assert.equal(coversButton, false, `badge ${item.number} cobriu o controle ${targetItem.number}`);
+    }
+  }
+
+  for (let i = 0; i < layout.length; i++) {
+    for (let j = i + 1; j < layout.length; j++) {
+      const a = layout[i].badge;
+      const b = layout[j].badge;
+      const overlap = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+      assert.equal(overlap, false, `badges ${i + 1} e ${j + 1} colidiram em barra compacta`);
+    }
+  }
+});
+
+test('selectCalloutControls e computeCalloutLayout: ignoram controles off-canvas fora da viewport', () => {
+  const viewport = { width: 375, height: 812 };
+  const controls = [
+    { role: 'button', visibleText: 'Drawer oculto', region: { landmark: 'main' }, aboveFold: true, bbox: { x: -240, y: 120, w: 200, h: 44 } },
+    { role: 'button', visibleText: 'Fora à direita', region: { landmark: 'main' }, aboveFold: true, bbox: { x: 420, y: 120, w: 100, h: 44 } },
+    { role: 'button', visibleText: 'Acima do topo', region: { landmark: 'main' }, aboveFold: true, bbox: { x: 20, y: -60, w: 100, h: 40 } },
+    { role: 'button', visibleText: 'Botão visível', region: { landmark: 'main' }, aboveFold: true, bbox: { x: 20, y: 120, w: 140, h: 44 } },
+  ];
+  const selected = selectCalloutControls(controls, { requireBbox: true, viewport });
+  assert.deepEqual(
+    selected.map((s) => `${s.number}.${s.label}`),
+    ['1.Botão visível']
+  );
+
+  const layout = computeCalloutLayout(
+    [
+      { number: 1, label: 'Off', bbox: { x: -120, y: 80, w: 100, h: 40 } },
+      { number: 2, label: 'On', bbox: { x: 20, y: 120, w: 140, h: 44 } },
+    ],
+    viewport,
+    812
+  );
+  assert.equal(layout.length, 1);
+  assert.equal(layout[0].label, 'On');
+});
+
+test('GLOBAL_LANDMARKS: reconhece tags HTML5 header/nav/footer sem role explícito e prioriza main + exclui off-canvas de Ações', () => {
+  const controls = [
+    { role: 'button', visibleText: 'Ação header', region: { landmark: 'header' }, aboveFold: true, bbox: { x: 10, y: 10, w: 90, h: 36 } },
+    { role: 'link', visibleText: 'Link nav', region: { landmark: 'nav' }, aboveFold: true, bbox: { x: 110, y: 10, w: 80, h: 36 } },
+    { role: 'link', visibleText: 'Termos', region: { landmark: 'footer' }, aboveFold: false, bbox: { x: 10, y: 860, w: 80, h: 30 } },
+    { role: 'button', visibleText: 'Criar pedido', region: { landmark: 'main' }, aboveFold: true, bbox: { x: 10, y: 120, w: 120, h: 44 } },
+  ];
+  const selected = selectCalloutControls(controls, { requireBbox: true, viewport: { width: 1440, height: 900 } });
+  assert.equal(selected[0].label, 'Criar pedido');
+
   const dir = makeTempDir();
   try {
     const auditOutDir = join(dir, '.ux-review');
     mkdirSync(auditOutDir, { recursive: true });
-    writeFakePng(auditOutDir, 'lista__light__1440x900.png');
-    writeFakePng(auditOutDir, 'estoque__light__1440x900.png');
-
-    const controls = [
-      { role: 'button', visibleText: 'Lista', region: { landmark: 'nav' }, aboveFold: true, bbox: { x: 100, y: 10, w: 70, h: 36 } },
-      { role: 'button', visibleText: 'Alarmes', region: { landmark: 'header' }, aboveFold: true, bbox: { x: 1300, y: 10, w: 80, h: 36 } },
-      { role: 'link', visibleText: 'Autor', region: { landmark: 'footer' }, aboveFold: false, bbox: { x: 600, y: 860, w: 80, h: 24 } },
-      { role: 'button', visibleText: 'Escanear Nota', region: { landmark: 'main' }, aboveFold: true, bbox: { x: 400, y: 90, w: 120, h: 36 } },
-    ];
-    const selected = selectCalloutControls(controls, { skipGlobalLandmarks: true, requireBbox: true });
-    assert.deepEqual(
-      selected.map((s) => `${s.number}.${s.label}`),
-      ['1.Escanear Nota']
-    );
-
-    const config = resolveAuditConfig(
-      { baseUrl: 'https://app.test', routes: ['/lista', '/estoque'] },
-      { guide: true, guideTitle: 'Meu Estoque' }
-    );
+    writeFakePng(auditOutDir, 'root__light__1440x900.png');
+    const config = resolveAuditConfig({ baseUrl: 'https://app.test', routes: ['/'] }, { guide: true, guideTitle: 'Demo' });
     const vp = { name: 'desktop', width: 1440, height: 900, touch: false };
     const result = {
       matrix: [
         {
-          route: '/lista',
+          route: '/',
           theme: 'light',
           viewport: vp,
-          screenshot: 'lista__light__1440x900.png',
-          signals: { heading: 'Lista', controlMap: controls, inputs: [] },
-          findings: [],
-        },
-        {
-          route: '/estoque',
-          theme: 'light',
-          viewport: vp,
-          screenshot: 'estoque__light__1440x900.png',
+          screenshot: 'root__light__1440x900.png',
           signals: {
-            heading: 'Estoque',
+            heading: 'Painel',
             controlMap: [
-              { role: 'button', visibleText: 'Lista', region: { landmark: 'nav' }, aboveFold: true, bbox: { x: 100, y: 10, w: 70, h: 36 } },
-              { role: 'button', visibleText: 'Alarmes', region: { landmark: 'header' }, aboveFold: true, bbox: { x: 1300, y: 10, w: 80, h: 36 } },
-              { role: 'button', visibleText: 'Novo produto', region: { landmark: 'main' }, aboveFold: true, bbox: { x: 1200, y: 90, w: 120, h: 36 } },
+              { role: 'button', visibleText: 'Menu Oculto', region: { landmark: 'main' }, bbox: { x: -300, y: 100, w: 200, h: 44 } },
+              { role: 'button', visibleText: 'Criar pedido', region: { landmark: 'main' }, bbox: { x: 20, y: 120, w: 140, h: 44 } },
             ],
             inputs: [],
           },
@@ -668,22 +716,362 @@ test('selectCalloutControls e generateProductGuide: reconhecem landmarks HTML5 (
         },
       ],
     };
-
     const guide = generateProductGuide({ targetDir: dir, auditOutDir, config, result });
     const md = readFileSync(join(dir, guide.indexPath), 'utf-8');
-    assert.match(md, /## Navegação principal/);
-    assert.match(md, /\*\*Lista\*\*/);
-    assert.match(md, /\*\*Alarmes\*\*/);
-    assert.match(md, /- \*\*1\. Escanear Nota\*\*/);
-    assert.match(md, /- \*\*1\. Novo produto\*\*/);
+    assert.match(md, /\*\*Criar pedido\*\*/);
+    assert.equal(md.includes('Menu Oculto'), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('runUxAudit: runGuideFlows aguarda route.waitFor e step.selector antes do print do passo', async () => {
+test('inspectFlowStepTarget: soma scrollX/scrollY, pula duplicata oculta, preserva fixed e trata seletor Playwright sem lançar', () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevStyle = globalThis.getComputedStyle;
+  try {
+    const hiddenBtn = {
+      nodeType: 1,
+      parentElement: null,
+      innerText: 'Oculto',
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }),
+      getAttribute: () => null,
+    };
+    const flowBtn = {
+      nodeType: 1,
+      parentElement: null,
+      innerText: 'Confirmar envio',
+      getBoundingClientRect: () => ({ left: 40, top: 150, width: 140, height: 44 }),
+      getAttribute: () => null,
+    };
+    const fixedBtn = {
+      nodeType: 1,
+      parentElement: null,
+      innerText: 'Ajuda rápida',
+      getBoundingClientRect: () => ({ left: 1280, top: 20, width: 120, height: 40 }),
+      getAttribute: () => null,
+    };
+    globalThis.window = { scrollX: 10, scrollY: 600, innerHeight: 900 };
+    globalThis.document = {
+      documentElement: { scrollHeight: 2200 },
+      body: { scrollHeight: 2200 },
+      querySelectorAll: (sel) => {
+        if (sel.startsWith('text=')) throw new SyntaxError('Invalid selector');
+        if (sel === '#flow-btn') return [hiddenBtn, flowBtn];
+        if (sel === '#fixed-btn') return [fixedBtn];
+        return [];
+      },
+    };
+    globalThis.getComputedStyle = (el) => ({
+      position: el === fixedBtn ? 'fixed' : 'static',
+      display: el === hiddenBtn ? 'none' : 'block',
+      visibility: 'visible',
+      opacity: '1',
+    });
+
+    const flowTarget = inspectFlowStepTarget('#flow-btn');
+    assert.deepEqual(flowTarget.bbox, { x: 50, y: 750, w: 140, h: 44 });
+    assert.equal(flowTarget.scrollHeight, 2200);
+
+    const fixedTarget = inspectFlowStepTarget('#fixed-btn');
+    assert.deepEqual(fixedTarget.bbox, { x: 1280, y: 20, w: 120, h: 40 });
+
+    assert.equal(inspectFlowStepTarget('text=Confirmar envio'), null);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevStyle;
+  }
+});
+
+test('generateProductGuide: bloqueia IPs privados, localhost, URLs internas e seletores técnicos em todos os campos públicos', () => {
+  assert.equal(hasPrivateOrInternalEndpoint('192.168.1.10:8080'), true);
+  assert.equal(hasPrivateOrInternalEndpoint('http://10.0.0.15/api'), true);
+  assert.equal(hasPrivateOrInternalEndpoint('172.16.4.2'), true);
+  assert.equal(hasPrivateOrInternalEndpoint('127.0.0.1:3000'), true);
+  assert.equal(hasPrivateOrInternalEndpoint('http://[::1]:8080'), true);
+  assert.equal(hasPrivateOrInternalEndpoint('localhost:5173'), true);
+  assert.equal(hasPrivateOrInternalEndpoint('api.internal:9000'), true);
+  assert.equal(hasPrivateOrInternalEndpoint('servidor.local'), true);
+  assert.equal(hasPrivateOrInternalEndpoint('Salvar no armazenamento local'), false);
+  assert.equal(sanitizePublicText('Versão 2.1 estável no ambiente local'), 'Versão 2.1 estável no ambiente local');
+  assert.equal(sanitizePublicText('Conectar em ws://192.168.1.10:9000'), null);
+  assert.equal(sanitizePublicText('#btn-submit'), null);
+  assert.equal(sanitizePublicText('[data-testid=save-btn]'), null);
+
   const dir = makeTempDir();
-  const flowEvents = [];
+  try {
+    const auditOutDir = join(dir, '.ux-review');
+    mkdirSync(auditOutDir, { recursive: true });
+    writeFakePng(auditOutDir, 'painel__light__1440x900.png');
+    writeFakePng(auditOutDir, 'flow__acesso__step-1.png');
+
+    const config = resolveAuditConfig(
+      {
+        baseUrl: 'http://192.168.1.10:3001',
+        routes: ['/painel'],
+        guide: {
+          enabled: true,
+          title: 'Meu Produto',
+          routeTitles: { '/painel': 'Painel http://192.168.1.10:3001' },
+        },
+      },
+      { guide: true }
+    );
+
+    const vp = { name: 'desktop', width: 1440, height: 900, touch: false };
+    const result = {
+      matrix: [
+        {
+          route: '/painel',
+          theme: 'light',
+          viewport: vp,
+          screenshot: 'painel__light__1440x900.png',
+          signals: {
+            pageTitle: 'Admin | localhost:3000',
+            heading: 'Servidor 10.0.0.8',
+            metaDescription: 'Conecte em http://172.16.0.5:8080 para administrar.',
+            leadText: 'Endpoint interno em service.internal:9000/status.',
+            controlMap: [
+              { role: 'button', visibleText: 'Abrir 192.168.1.10:8080', region: { landmark: 'main' } },
+              { role: 'button', visibleText: 'ws://127.0.0.1:9000', region: { landmark: 'main' } },
+              { role: 'button', visibleText: 'Atualizar lista', region: { landmark: 'main' } },
+            ],
+            inputs: [
+              { selector: '#host', type: 'text', label: 'http://app.local:3001', placeholder: 'localhost:3000' },
+              { selector: '#search', type: 'search', label: 'Buscar item', placeholder: 'Nome do item' },
+            ],
+          },
+          findings: [],
+        },
+      ],
+      flows: [
+        {
+          name: 'Fluxo 192.168.1.10',
+          description: 'Acessa http://localhost:3000/admin.',
+          route: '/painel',
+          steps: [
+            { number: 1, label: 'Abrir http://10.0.0.1/panel', screenshot: 'flow__acesso__step-1.png' },
+            { number: 2, label: '[data-testid=secret-btn]', screenshot: 'flow__acesso__step-1.png' },
+          ],
+        },
+      ],
+    };
+
+    const guide = generateProductGuide({ targetDir: dir, auditOutDir, config, result });
+    const md = readFileSync(join(dir, guide.indexPath), 'utf-8');
+    assert.match(md, /## Painel/);
+    assert.match(md, /\*\*1\. Atualizar lista\*\*/);
+    assert.match(md, /\*\*Buscar item\*\*/);
+
+    for (const leaked of [
+      '192.168.1.10',
+      '10.0.0.8',
+      '10.0.0.1',
+      '172.16.0.5',
+      '127.0.0.1',
+      'localhost',
+      'service.internal',
+      'app.local',
+      'ws://',
+      'data-testid=secret-btn',
+    ]) {
+      assert.equal(md.includes(leaked), false, `Vazamento interno detectado no guia: ${leaked}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('generateProductGuide: respeita sincronia 1-para-1 com guideCallouts vazio, prioriza light e exibe legenda divergente no mobile', () => {
+  const dir = makeTempDir();
+  try {
+    const auditOutDir = join(dir, '.ux-review');
+    mkdirSync(auditOutDir, { recursive: true });
+    writeFakePng(auditOutDir, 'vazio__light__1440x900.png');
+    writeFakePng(auditOutDir, 'inicio__dark__1440x900__guide.png');
+    writeFakePng(auditOutDir, 'inicio__light__1440x900__guide.png');
+    writeFakePng(auditOutDir, 'inicio__light__375x812__guide.png');
+
+    const config = resolveAuditConfig(
+      {
+        baseUrl: 'https://app.test',
+        routes: ['/vazio', '/inicio'],
+        themes: [{ name: 'dark' }, { name: 'light' }],
+      },
+      { guide: true, guideTitle: 'SyncApp' }
+    );
+    const vp = { name: 'desktop', width: 1440, height: 900, touch: false };
+    const mobileVp = { name: 'mobile', width: 375, height: 812, touch: true };
+    const result = {
+      matrix: [
+        {
+          route: '/vazio',
+          theme: 'light',
+          viewport: vp,
+          screenshot: 'vazio__light__1440x900.png',
+          guideScreenshot: 'vazio__light__1440x900.png',
+          guideCallouts: [],
+          signals: {
+            heading: 'Tela sem badges',
+            controlMap: [{ role: 'button', visibleText: 'Ação sem bbox', region: { landmark: 'main' } }],
+            inputs: [],
+          },
+          findings: [],
+        },
+        {
+          route: '/inicio',
+          theme: 'dark',
+          viewport: vp,
+          screenshot: 'inicio__dark__1440x900__guide.png',
+          guideScreenshot: 'inicio__dark__1440x900__guide.png',
+          guideCallouts: [{ number: 1, label: 'Ação tema escuro' }],
+          signals: { heading: 'Início', controlMap: [], inputs: [] },
+          findings: [{ ruleId: 'ux-theme-not-applied', severity: 'medium', selector: null, description: 'Tema escuro não mudou' }],
+        },
+        {
+          route: '/inicio',
+          theme: 'light',
+          viewport: vp,
+          screenshot: 'inicio__light__1440x900__guide.png',
+          guideScreenshot: 'inicio__light__1440x900__guide.png',
+          guideCallouts: [{ number: 1, label: 'Ação tema claro' }],
+          signals: { heading: 'Início', controlMap: [], inputs: [] },
+          findings: [],
+        },
+        {
+          route: '/inicio',
+          theme: 'light',
+          viewport: mobileVp,
+          screenshot: 'inicio__light__375x812__guide.png',
+          guideScreenshot: 'inicio__light__375x812__guide.png',
+          guideCallouts: [{ number: 1, label: 'Ação mobile responsiva' }],
+          signals: { heading: 'Início', controlMap: [], inputs: [] },
+          findings: [],
+        },
+      ],
+    };
+
+    const guide = generateProductGuide({ targetDir: dir, auditOutDir, config, result });
+    const md = readFileSync(join(dir, guide.indexPath), 'utf-8');
+    // Em /vazio a imagem não recebeu badges, então o Markdown não pode inventar "- **1. ...**"
+    assert.equal(md.includes('**1. Ação sem bbox**'), false);
+    // Em /inicio a imagem exibida é light, então o callout primário deve vir da entrada light
+    assert.match(md, /- \*\*1\. Ação tema claro\*\*/);
+    assert.equal(md.includes('Ação tema escuro'), false);
+    // Mobile com callouts diferentes exibe sua legenda 1-para-1 dentro do <details>
+    assert.match(md, /- \*\*1\. Ação mobile responsiva\*\*/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runUxAudit: aguarda waitForSelector nos fluxos, faz fallback de landmark em multi-rota e deduplica slugs de fluxos', async () => {
+  const dir = makeTempDir();
+  const events = [];
+  const fakeBrowser = {
+    newContext: async () => ({
+      addInitScript: async () => {},
+      newPage: async () => ({
+        on: () => {},
+        goto: async () => ({ status: () => 200 }),
+        url: () => 'https://app.test/',
+        click: async (sel) => events.push(`click:${sel}`),
+        fill: async (sel) => events.push(`fill:${sel}`),
+        waitForSelector: async (sel, opts) => events.push(`wait:${sel}:${opts?.state ?? 'default'}`),
+        waitForLoadState: async () => {},
+        evaluate: async (fn, arg) => {
+          const src = fn.toString();
+          if (src.includes('maxTexts')) {
+            return {
+              htmlLang: 'pt-BR',
+              pageTitle: 'AppDemo',
+              heading: 'Tela',
+              metaDescription: null,
+              leadText: null,
+              canvas: 'rgb(255, 255, 255)',
+              hasPasswordField: false,
+              scrollWidth: 1440,
+              scrollHeight: 900,
+              innerWidth: 1440,
+              innerHeight: 900,
+              widest: null,
+              targets: [],
+              unnamed: [],
+              imagesWithoutAlt: [],
+              texts: [],
+              controlMap: [
+                {
+                  role: 'button',
+                  visibleText: 'Salvar cabeçalho',
+                  region: { landmark: 'banner' },
+                  aboveFold: true,
+                  bbox: { x: 1200, y: 20, w: 160, h: 40, cx: 1280, cy: 40 },
+                },
+              ],
+              crampedTargets: [],
+              stickyHeader: null,
+              inputs: [],
+              nestedCards: [],
+              genericButtons: [],
+              disabledWithoutReason: [],
+            };
+          }
+          if (src.includes('__ux_guide_callout_overlay__') && Array.isArray(arg)) return undefined;
+          if (src.includes('__ux_guide_callout_overlay__')) return undefined;
+          if (src.includes('querySelector')) {
+            events.push(`inspect:${arg}`);
+            return { bbox: { x: 40, y: 120, w: 120, h: 40 }, text: 'Abrir modal', scrollHeight: 900 };
+          }
+          return undefined;
+        },
+        screenshot: async ({ path }) => {
+          events.push(`shot:${path.split('/').pop()}`);
+          writeFileSync(path, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+        },
+      }),
+      close: async () => {},
+    }),
+    close: async () => {},
+  };
+
+  try {
+    const config = resolveAuditConfig(
+      {
+        baseUrl: 'https://app.test',
+        routes: ['/a', '/b'],
+        themes: [{ name: 'light' }],
+        viewports: [{ name: 'desktop', width: 1440, height: 900 }],
+        guide: {
+          enabled: true,
+          title: 'AppDemo',
+          flows: [
+            { name: 'Fluxo A', route: '/a', steps: [{ action: 'click', selector: '#btn-1', label: 'Primeiro passo' }] },
+            { name: 'Fluxo-A', route: '/b', steps: [{ action: 'click', selector: '#btn-2', label: 'Segundo fluxo' }] },
+          ],
+        },
+      },
+      { guide: true }
+    );
+
+    const res = await runUxAudit({ target: dir, config, browser: fakeBrowser });
+    // Mesmo com routes.length > 1, controles só no banner recebem fallback e são anotados
+    assert.deepEqual(res.matrix[0].guideCallouts, [{ number: 1, label: 'Salvar cabeçalho' }]);
+    // waitForSelector precisa ocorrer ANTES do inspectFlowStepTarget
+    const waitIdx = events.indexOf('wait:#btn-1:visible');
+    const inspectIdx = events.indexOf('inspect:#btn-1');
+    assert.equal(waitIdx >= 0 && inspectIdx > waitIdx, true, `waitForSelector deveria rodar antes do inspect: ${events.join(', ')}`);
+    // Fluxos com slug igual não sobrescrevem o mesmo arquivo PNG
+    assert.equal(res.flows[0].steps[0].screenshot, 'flow__Fluxo-A__step-1.png');
+    assert.equal(res.flows[1].steps[0].screenshot, 'flow__Fluxo-A-2__step-1.png');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runUxAudit: runGuideFlows aguarda route.waitFor antes do passo 1 e estabiliza após step.waitFor', async () => {
+  const dir = makeTempDir();
+  const events = [];
   const fakeBrowser = {
     newContext: async () => ({
       addInitScript: async () => {},
@@ -691,10 +1079,10 @@ test('runUxAudit: runGuideFlows aguarda route.waitFor e step.selector antes do p
         on: () => {},
         goto: async () => ({ status: () => 200 }),
         url: () => 'https://app.test/lista',
-        click: async (sel) => flowEvents.push(`click:${sel}`),
-        fill: async (sel) => flowEvents.push(`fill:${sel}`),
-        waitForSelector: async (sel) => flowEvents.push(`wait:${sel}`),
-        waitForTimeout: async () => flowEvents.push('settle'),
+        click: async (sel) => events.push(`click:${sel}`),
+        fill: async (sel) => events.push(`fill:${sel}`),
+        waitForSelector: async (sel) => events.push(`wait:${sel}`),
+        waitForTimeout: async (ms) => events.push(`settle:${ms}`),
         waitForLoadState: async () => {},
         evaluate: async (fn, arg) => {
           const src = fn.toString();
@@ -726,14 +1114,14 @@ test('runUxAudit: runGuideFlows aguarda route.waitFor e step.selector antes do p
             };
           }
           if (src.includes('querySelector')) {
-            flowEvents.push(`inspect:${arg}`);
-            return { bbox: { x: 40, y: 120, w: 120, h: 40 }, text: 'Abrir', scrollHeight: 900 };
+            events.push(`inspect:${arg}`);
+            return { bbox: { x: 40, y: 120, w: 120, h: 40 }, text: 'Alarmes', scrollHeight: 900 };
           }
           return undefined;
         },
         screenshot: async ({ path }) => {
           const name = path.split('/').pop();
-          if (name.startsWith('flow__')) flowEvents.push(`shot:${name}`);
+          if (name.startsWith('flow__')) events.push(`shot:${name}`);
           writeFileSync(path, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
         },
       }),
@@ -754,10 +1142,15 @@ test('runUxAudit: runGuideFlows aguarda route.waitFor e step.selector antes do p
           title: 'AppDemo',
           flows: [
             {
-              name: 'Abrir painel',
+              name: 'Abrir alarmes',
               route: '/lista',
               steps: [
-                { action: 'click', selector: '[data-testid=open-panel]', label: 'Abrir painel', waitFor: '[data-testid=panel]' },
+                {
+                  action: 'click',
+                  selector: '[data-testid=open-alarms]',
+                  label: 'Abrir alarmes',
+                  waitFor: '[data-testid=alarms-drawer]',
+                },
               ],
             },
           ],
@@ -767,16 +1160,16 @@ test('runUxAudit: runGuideFlows aguarda route.waitFor e step.selector antes do p
     );
 
     await runUxAudit({ target: dir, config, browser: fakeBrowser });
-    const flowStart = flowEvents.indexOf('wait:[data-testid=open-panel]');
-    assert.equal(flowStart > 0, true, 'deve aguardar step.selector antes do inspect/shot');
-    assert.deepEqual(flowEvents.slice(flowStart - 1), [
+    const flowStart = events.indexOf('wait:[data-testid=open-alarms]');
+    assert.equal(flowStart > 0, true, 'deve aguardar route.waitFor antes do passo 1');
+    assert.deepEqual(events.slice(flowStart - 1), [
       'wait:[data-testid=list-ready]',
-      'wait:[data-testid=open-panel]',
-      'inspect:[data-testid=open-panel]',
-      'shot:flow__Abrir-painel__step-1.png',
-      'click:[data-testid=open-panel]',
-      'wait:[data-testid=panel]',
-      'settle',
+      'wait:[data-testid=open-alarms]',
+      'inspect:[data-testid=open-alarms]',
+      'shot:flow__Abrir-alarmes__step-1.png',
+      'click:[data-testid=open-alarms]',
+      'wait:[data-testid=alarms-drawer]',
+      'settle:250',
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });

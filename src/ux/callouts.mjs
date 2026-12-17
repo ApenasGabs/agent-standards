@@ -6,14 +6,31 @@ const BADGE_MARGIN = 6;
 const EDGE_PAD = 6;
 const BADGE_PAD = 4;
 
+const PRIVATE_IP_RE =
+  /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|0\.0\.0\.0|169\.254\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/;
+const INTERNAL_HOST_RE =
+  /(?:\[::1\]|(?<![\w:])::1(?![\w:])|\b(?:localhost|host\.docker\.internal)(?::\d+)?\b|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:local|internal|lan|home\.arpa)(?::\d+)?\b)/i;
+const URL_SCHEME_RE = /\b(?:https?|wss?):\/\/\S+/i;
+const TECHNICAL_TOKEN_RE = /(?:^[#.[][\w-]+|^(?:div|span|button|input|a|nav|header|footer|section|main)(?:\.|#|\[)|\bdata-testid\s*=)/i;
+
+export const hasPrivateOrInternalEndpoint = (text) => {
+  if (typeof text !== 'string' || !text) return false;
+  return PRIVATE_IP_RE.test(text) || INTERNAL_HOST_RE.test(text);
+};
+
+export const sanitizePublicText = (text) => {
+  if (typeof text !== 'string') return null;
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return null;
+  if (hasPrivateOrInternalEndpoint(normalized) || URL_SCHEME_RE.test(normalized) || TECHNICAL_TOKEN_RE.test(normalized)) return null;
+  return normalized;
+};
+
 export const looksTechnical = (text) => {
   if (!text) return true;
   const trimmed = text.trim();
   if (trimmed.length < 2 || trimmed.length > 80) return true;
-  if (/^[#.[][\w-]+/.test(trimmed)) return true;
-  if (/^(div|span|button|input|a|nav|header|footer|section|main)(\.|#|\[)/i.test(trimmed)) return true;
-  if (/https?:\/\//i.test(trimmed)) return true;
-  return false;
+  return sanitizePublicText(trimmed) === null;
 };
 
 export const cleanHumanLabel = (text) => {
@@ -22,13 +39,20 @@ export const cleanHumanLabel = (text) => {
   return looksTechnical(normalized) ? null : normalized;
 };
 
+export const isBboxInBounds = (bbox, viewport) => {
+  if (!bbox || bbox.w <= 0 || bbox.h <= 0) return false;
+  if (bbox.x + bbox.w <= 0 || bbox.y + bbox.h <= 0) return false;
+  if (viewport?.width > 0 && bbox.x >= viewport.width) return false;
+  return true;
+};
+
 /**
  * Seleciona os controles principais da tela para destacar no guia visual,
  * preservando a mesma ordem entre a imagem anotada e o passo a passo em Markdown.
  */
 export const selectCalloutControls = (
   controlMap,
-  { max = MAX_GUIDE_CALLOUTS, globalNavKeys = null, skipGlobalLandmarks = false, requireBbox = false } = {}
+  { max = MAX_GUIDE_CALLOUTS, globalNavKeys = null, skipGlobalLandmarks = false, requireBbox = false, viewport = null } = {}
 ) => {
   const candidates = [];
   const seen = new Set();
@@ -41,7 +65,8 @@ export const selectCalloutControls = (
     const isGlobal = GLOBAL_LANDMARKS.has(ctrl.region?.landmark);
     if (skipGlobalLandmarks && isGlobal) continue;
     if (globalNavKeys && isGlobal && globalNavKeys.has(label.toLowerCase())) continue;
-    if (requireBbox && (!ctrl.bbox || ctrl.bbox.w <= 0 || ctrl.bbox.h <= 0)) continue;
+    if (requireBbox && !isBboxInBounds(ctrl.bbox, viewport)) continue;
+    if (!requireBbox && viewport && ctrl.bbox && !isBboxInBounds(ctrl.bbox, viewport)) continue;
 
     const key = label.toLowerCase();
     if (seen.has(key)) continue;
@@ -74,6 +99,23 @@ const rectsOverlap = (a, b, pad = 0) =>
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
+const buildFallbackCandidates = ({ x, y, w, h, cy }) => {
+  const step = CALLOUT_BADGE_SIZE + BADGE_PAD;
+  const fallback = [];
+  for (let ring = 1; ring <= 3; ring++) {
+    const d = ring * step;
+    for (const dx of [0, step, -step, 2 * step, -2 * step]) {
+      fallback.push({ x: x + dx, y: y - CALLOUT_BADGE_SIZE - BADGE_MARGIN - d });
+      fallback.push({ x: x + dx, y: y + h + BADGE_MARGIN + d });
+    }
+    for (const dy of [0, step, -step]) {
+      fallback.push({ x: x - CALLOUT_BADGE_SIZE - BADGE_MARGIN - d, y: cy - CALLOUT_BADGE_SIZE / 2 + dy });
+      fallback.push({ x: x + w + BADGE_MARGIN + d, y: cy - CALLOUT_BADGE_SIZE / 2 + dy });
+    }
+  }
+  return fallback;
+};
+
 /**
  * Calcula posições anti-colisão para os badges numerados sem cobrir o rótulo do controle
  * nem vazar dos limites da viewport/página.
@@ -84,7 +126,7 @@ export const computeCalloutLayout = (controls, viewport, scrollHeight = null) =>
   const maxX = Math.max(EDGE_PAD, pageWidth - CALLOUT_BADGE_SIZE - EDGE_PAD);
   const maxY = Math.max(EDGE_PAD, pageHeight - CALLOUT_BADGE_SIZE - EDGE_PAD);
 
-  const valid = (controls ?? []).filter((c) => c.bbox && c.bbox.w > 0 && c.bbox.h > 0);
+  const valid = (controls ?? []).filter((c) => isBboxInBounds(c.bbox, viewport));
   const targetRects = valid.map((c) => ({ x: c.bbox.x, y: c.bbox.y, w: c.bbox.w, h: c.bbox.h }));
   const placedBadges = [];
 
@@ -106,20 +148,27 @@ export const computeCalloutLayout = (controls, viewport, scrollHeight = null) =>
     let best = null;
     let bestScore = Infinity;
 
-    for (let i = 0; i < rawCandidates.length; i++) {
-      const candidate = {
-        x: Math.round(clamp(rawCandidates[i].x, EDGE_PAD, maxX)),
-        y: Math.round(clamp(rawCandidates[i].y, EDGE_PAD, maxY)),
-        w: CALLOUT_BADGE_SIZE,
-        h: CALLOUT_BADGE_SIZE,
-      };
-      const badgeCollisions = placedBadges.filter((b) => rectsOverlap(candidate, b, BADGE_PAD)).length;
-      const targetCollisions = targetRects.filter((t) => rectsOverlap(candidate, t, 2)).length;
-      const score = badgeCollisions * 1000 + targetCollisions * 10 + i;
-      if (score < bestScore) {
-        bestScore = score;
-        best = candidate;
+    const evaluateCandidates = (list, baseIndex) => {
+      for (let i = 0; i < list.length; i++) {
+        const candidate = {
+          x: Math.round(clamp(list[i].x, EDGE_PAD, maxX)),
+          y: Math.round(clamp(list[i].y, EDGE_PAD, maxY)),
+          w: CALLOUT_BADGE_SIZE,
+          h: CALLOUT_BADGE_SIZE,
+        };
+        const badgeCollisions = placedBadges.filter((b) => rectsOverlap(candidate, b, BADGE_PAD)).length;
+        const targetCollisions = targetRects.filter((t) => rectsOverlap(candidate, t, 2)).length;
+        const score = badgeCollisions * 10_000 + targetCollisions * 100 + (baseIndex + i);
+        if (score < bestScore) {
+          bestScore = score;
+          best = candidate;
+        }
       }
+    };
+
+    evaluateCandidates(rawCandidates, 0);
+    if (bestScore >= 100) {
+      evaluateCandidates(buildFallbackCandidates({ x, y, w, h, cy }), rawCandidates.length);
     }
 
     placedBadges.push(best);
@@ -159,13 +208,17 @@ export const injectCalloutOverlay = (layout) => {
   ].join(';');
 
   for (const item of layout) {
+    const ringLeft = Math.max(0, item.target.x - 2);
+    const ringTop = Math.max(0, item.target.y - 2);
+    const ringWidth = Math.max(4, item.target.x + item.target.w + 2 - ringLeft);
+    const ringHeight = Math.max(4, item.target.y + item.target.h + 2 - ringTop);
     const ring = document.createElement('div');
     ring.style.cssText = [
       'position:absolute',
-      `left:${item.target.x - 2}px`,
-      `top:${item.target.y - 2}px`,
-      `width:${item.target.w + 4}px`,
-      `height:${item.target.h + 4}px`,
+      `left:${ringLeft}px`,
+      `top:${ringTop}px`,
+      `width:${ringWidth}px`,
+      `height:${ringHeight}px`,
       'border:2.5px solid #e11d48',
       'border-radius:6px',
       'box-shadow:0 0 0 2px #ffffff, 0 2px 8px rgba(0,0,0,0.35)',
