@@ -302,6 +302,8 @@ BROWSERLESS_HOST=<host:porta> BROWSERLESS_TOKEN=<token> \
   npx @apenasgabs/agent-standards ux-audit --url https://app.exemplo.dev --routes /,/estoque --guide
 ```
 
+- **Callouts visuais numerados (sincronia 1-para-1)**: destaca até 6 ações principais por tela diretamente nos prints do guia com anéis de alto contraste e badges numerados anti-colisão (`1`, `2`, `3`...) espelhados 1-para-1 na seção **Como usar**, preservando os prints limpos da auditoria UX.
+- **Títulos amigáveis e fluxos guiados (`routeTitles` e `flows`)**: configure opcionalmente `ux.guide.routeTitles` (evitando títulos de estado vazio) e `ux.guide.flows` (sequências curtas de `click`/`fill` com screenshot anotado por passo) em `agent.config.json`, mantendo fallback 100% automático e higiene pública garantida (zero IPs privados, URLs internas ou seletores).
 - **Arquivo único por padrão**: gera um único `docs/guide/README.md` com índice e todas as funcionalidades; se passar de `6` rotas (configurável via `--guide-split <n>` ou `ux.guide.splitAfter`), quebra automaticamente em `README.md` + `features/<funcionalidade>.md`.
 - **Renderização nativa no GitHub**: usa `<picture>` com `prefers-color-scheme` quando os temas `light` e `dark` estão ativos e `<details>` colapsável para viewports secundários (ex.: Mobile/Tablet).
 - **Personalização opcional**: defina `--guide-out <dir>`, `--guide-title <nome>` ou configure `ux.guide` e `title`/`description` por rota em `ux.routes` no `agent.config.json`.

@@ -4,7 +4,14 @@ import { createRequire } from 'node:module';
 import { delimiter, join, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { collectPageMetrics, findLoginForm, passwordFieldGone } from './collect.mjs';
-import { cleanHumanLabel, computeCalloutLayout, injectCalloutOverlay, removeCalloutOverlay, selectCalloutControls } from './callouts.mjs';
+import {
+  cleanHumanLabel,
+  computeCalloutLayout,
+  injectCalloutOverlay,
+  removeCalloutOverlay,
+  sanitizePublicText,
+  selectCalloutControls,
+} from './callouts.mjs';
 import { AUTO_LOGIN_ENV, resolveBrowserEndpoint } from './config.mjs';
 import { evaluateMetrics, evaluateRuntime, markThemesNotApplied, summarize } from './evaluate.mjs';
 import { generateProductGuide } from './guide.mjs';
@@ -173,6 +180,21 @@ const login = async (browser, config, env, outDir, headers) => {
 
 const slug = (text) => text.replace(/^\/+|\/+$/g, '').replace(/[^a-zA-Z0-9]+/g, '-') || 'root';
 
+const captureAnnotatedScreenshot = async ({ page, layout, path }) => {
+  if (layout.length > 0) await page.evaluate(injectCalloutOverlay, layout);
+  try {
+    await page.screenshot({ path, fullPage: true });
+  } finally {
+    if (layout.length > 0) {
+      try {
+        await page.evaluate(removeCalloutOverlay);
+      } catch {
+        // A página pode já ter sido encerrada após falha na captura.
+      }
+    }
+  }
+};
+
 const auditCombination = async ({ browser, config, route, theme, viewport, storageState, session, outDir, headers }) => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
@@ -190,6 +212,7 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
   let metrics = null;
   let guideScreenshot = null;
   let guideCallouts = [];
+  let guideAnnotated = false;
   const file = `${slug(route.path)}__${slug(theme.name)}__${viewport.width}x${viewport.height}.png`;
   try {
     await context.addInitScript(applyTheme, themeArgs(theme));
@@ -212,21 +235,34 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
     await page.evaluate(applyThemeDom, themeArgs(theme));
     metrics = await page.evaluate(collectPageMetrics, { maxTexts: 400 });
     await page.screenshot({ path: join(outDir, file), fullPage: true });
-    if (config.guide?.enabled && navigation.ok && metrics) {
-      const selected = selectCalloutControls(metrics.controlMap ?? [], {
-        skipGlobalLandmarks: config.routes.length > 1,
-        requireBbox: true,
-      });
-      const layout = computeCalloutLayout(selected, viewport, metrics.scrollHeight);
-      if (layout.length > 0) {
-        const guideFile = `${slug(route.path)}__${slug(theme.name)}__${viewport.width}x${viewport.height}__guide.png`;
-        await page.evaluate(injectCalloutOverlay, layout);
-        await page.screenshot({ path: join(outDir, guideFile), fullPage: true });
-        await page.evaluate(removeCalloutOverlay);
-        guideScreenshot = guideFile;
-        guideCallouts = layout.map((c) => ({ number: c.number, label: c.label }));
+    if (config.guide?.enabled && metrics) {
+      guideAnnotated = true;
+      if (navigation.ok) {
+        let selected = selectCalloutControls(metrics.controlMap ?? [], {
+          skipGlobalLandmarks: config.routes.length > 1,
+          requireBbox: true,
+          viewport,
+        });
+        if (selected.length === 0 && config.routes.length > 1) {
+          selected = selectCalloutControls(metrics.controlMap ?? [], {
+            skipGlobalLandmarks: false,
+            requireBbox: true,
+            viewport,
+          });
+        }
+        const layout = computeCalloutLayout(selected, viewport, metrics.scrollHeight);
+        if (layout.length > 0) {
+          const guideFile = `${slug(route.path)}__${slug(theme.name)}__${viewport.width}x${viewport.height}__guide.png`;
+          await captureAnnotatedScreenshot({ page, layout, path: join(outDir, guideFile) });
+          guideScreenshot = guideFile;
+          guideCallouts = layout.map((c) => ({ number: c.number, label: c.label }));
+        } else {
+          guideScreenshot = file;
+          guideCallouts = [];
+        }
       } else {
         guideScreenshot = file;
+        guideCallouts = [];
       }
     }
   } catch (err) {
@@ -270,26 +306,110 @@ const auditCombination = async ({ browser, config, route, theme, viewport, stora
     theme: theme.name,
     viewport,
     screenshot: metrics ? file : null,
-    ...(guideScreenshot ? { guideScreenshot, guideCallouts } : {}),
+    ...(guideAnnotated ? { guideScreenshot, guideCallouts } : {}),
     canvas: metrics?.canvas ?? null,
     signals,
     findings,
   };
 };
 
-const inspectFlowStepTarget = (selector) => {
-  const el = document.querySelector(selector);
+const measureElementTarget = (el) => {
   if (!el) return null;
   const rect = el.getBoundingClientRect();
+  let isFixed = false;
+  for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+    if (typeof getComputedStyle === 'function' && getComputedStyle(node).position === 'fixed') {
+      isFixed = true;
+      break;
+    }
+  }
+  const offsetX = isFixed ? 0 : (window.scrollX || 0);
+  const offsetY = isFixed ? 0 : (window.scrollY || 0);
   const text = (el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '')
     .trim()
     .replace(/\s+/g, ' ')
     .slice(0, 60);
   return {
-    bbox: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) },
+    bbox: {
+      x: Math.round(rect.left + offsetX),
+      y: Math.round(rect.top + offsetY),
+      w: Math.round(rect.width),
+      h: Math.round(rect.height),
+    },
     text,
-    scrollHeight: Math.max(document.documentElement?.scrollHeight ?? 0, window.innerHeight ?? 0),
+    scrollHeight: Math.max(
+      document.documentElement?.scrollHeight ?? 0,
+      document.body?.scrollHeight ?? 0,
+      window.innerHeight ?? 0
+    ),
   };
+};
+
+export const inspectFlowStepTarget = (selector) => {
+  let matches = [];
+  try {
+    if (typeof document.querySelectorAll === 'function') {
+      matches = [...document.querySelectorAll(selector)];
+    } else if (typeof document.querySelector === 'function') {
+      const single = document.querySelector(selector);
+      if (single) matches = [single];
+    }
+  } catch {
+    // Seletor específico do Playwright (ex.: text=, :has-text()) não é válido em querySelectorAll.
+    return null;
+  }
+  if (matches.length === 0) return null;
+  const isVisible = (node) => {
+    if (typeof getComputedStyle === 'function') {
+      const st = getComputedStyle(node);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+    }
+    const r = node.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const el = matches.find(isVisible) ?? matches[0];
+  const rect = el.getBoundingClientRect();
+  let isFixed = false;
+  for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+    if (typeof getComputedStyle === 'function' && getComputedStyle(node).position === 'fixed') {
+      isFixed = true;
+      break;
+    }
+  }
+  const offsetX = isFixed ? 0 : (window.scrollX || 0);
+  const offsetY = isFixed ? 0 : (window.scrollY || 0);
+  const text = (el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 60);
+  return {
+    bbox: {
+      x: Math.round(rect.left + offsetX),
+      y: Math.round(rect.top + offsetY),
+      w: Math.round(rect.width),
+      h: Math.round(rect.height),
+    },
+    text,
+    scrollHeight: Math.max(
+      document.documentElement?.scrollHeight ?? 0,
+      document.body?.scrollHeight ?? 0,
+      window.innerHeight ?? 0
+    ),
+  };
+};
+
+const resolveFlowStepTarget = async (page, selector) => {
+  const viaCss = await page.evaluate(inspectFlowStepTarget, selector);
+  if (viaCss?.bbox?.w > 0 && viaCss?.bbox?.h > 0) return viaCss;
+  if (typeof page.locator === 'function') {
+    try {
+      const viaLocator = await page.locator(selector).first().evaluate(measureElementTarget, null, { timeout: SELECTOR_TIMEOUT });
+      if (viaLocator?.bbox?.w > 0 && viaLocator?.bbox?.h > 0) return viaLocator;
+    } catch {
+      // Fallback para o resultado CSS caso o locator não resolva antes da ação.
+    }
+  }
+  return viaCss;
 };
 
 const runGuideFlows = async ({ browser, config, storageState, outDir, headers }) => {
@@ -298,8 +418,18 @@ const runGuideFlows = async ({ browser, config, storageState, outDir, headers })
   const theme = config.themes.find((t) => t.name.toLowerCase() === 'light') ?? config.themes[0];
   const viewport = [...config.viewports].sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0];
   const results = [];
+  const usedFlowSlugs = new Set();
 
   for (const flow of flows) {
+    const baseFlowSlug = slug(flow.name);
+    let flowSlug = baseFlowSlug;
+    let suffix = 2;
+    while (usedFlowSlugs.has(flowSlug.toLowerCase())) {
+      flowSlug = `${baseFlowSlug}-${suffix}`;
+      suffix += 1;
+    }
+    usedFlowSlugs.add(flowSlug.toLowerCase());
+
     const context = await browser.newContext({
       viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch,
@@ -320,28 +450,38 @@ const runGuideFlows = async ({ browser, config, storageState, outDir, headers })
       for (let i = 0; i < flow.steps.length; i++) {
         const step = flow.steps[i];
         const stepNumber = i + 1;
-        const target = await page.evaluate(inspectFlowStepTarget, step.selector);
-        const fallbackLabel = step.action === 'fill' ? 'Preencha o campo' : 'Clique no controle destacado';
-        const stepLabel = cleanHumanLabel(step.label) ?? cleanHumanLabel(target?.text) ?? fallbackLabel;
-        const layout =
-          target?.bbox?.w > 0 && target?.bbox?.h > 0
-            ? computeCalloutLayout([{ number: stepNumber, label: stepLabel, bbox: target.bbox }], viewport, target.scrollHeight)
-            : [];
+        try {
+          if (page.waitForSelector) {
+            try {
+              await page.waitForSelector(step.selector, { state: 'visible', timeout: SELECTOR_TIMEOUT });
+            } catch {
+              // Caso o elemento não fique visível a tempo, a ação abaixo reportará o erro completo.
+            }
+          }
+          const target = await resolveFlowStepTarget(page, step.selector);
+          const fallbackLabel = step.action === 'fill' ? 'Preencha o campo' : 'Clique no controle destacado';
+          const stepLabel = sanitizePublicText(step.label) ?? cleanHumanLabel(target?.text) ?? fallbackLabel;
+          const layout =
+            target?.bbox?.w > 0 && target?.bbox?.h > 0
+              ? computeCalloutLayout([{ number: stepNumber, label: stepLabel, bbox: target.bbox }], viewport, target.scrollHeight)
+              : [];
 
-        if (layout.length > 0) await page.evaluate(injectCalloutOverlay, layout);
-        const shotFile = `flow__${slug(flow.name)}__step-${stepNumber}.png`;
-        await page.screenshot({ path: join(outDir, shotFile), fullPage: true });
-        if (layout.length > 0) await page.evaluate(removeCalloutOverlay);
+          const shotFile = `flow__${flowSlug}__step-${stepNumber}.png`;
+          await captureAnnotatedScreenshot({ page, layout, path: join(outDir, shotFile) });
 
-        if (step.action === 'fill') await page.fill(step.selector, step.value, { timeout: SELECTOR_TIMEOUT });
-        else await page.click(step.selector, { timeout: SELECTOR_TIMEOUT });
+          if (step.action === 'fill') await page.fill(step.selector, step.value, { timeout: SELECTOR_TIMEOUT });
+          else await page.click(step.selector, { timeout: SELECTOR_TIMEOUT });
 
-        if (step.waitFor) await page.waitForSelector(step.waitFor, { timeout: SELECTOR_TIMEOUT });
-        else await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => {
-          // Aguardo breve opcional para estabilizar a tela após a ação.
-        });
+          if (step.waitFor) await page.waitForSelector(step.waitFor, { timeout: SELECTOR_TIMEOUT });
+          else await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => {
+            // Aguardo breve opcional para estabilizar a tela após a ação.
+          });
 
-        stepsOut.push({ number: stepNumber, label: stepLabel, screenshot: shotFile });
+          stepsOut.push({ number: stepNumber, label: stepLabel, screenshot: shotFile, annotated: layout.length > 0 });
+        } catch (err) {
+          if (err instanceof UxAuditError) throw err;
+          throw new UxAuditError(`Fluxo "${flow.name}" (passo ${stepNumber}) falhou: ${firstLine(err)}`);
+        }
       }
       results.push({ name: flow.name, description: flow.description, route: flow.route, viewport, theme: theme.name, steps: stepsOut });
     } finally {

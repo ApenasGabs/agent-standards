@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { cleanHumanLabel, GLOBAL_LANDMARKS, selectCalloutControls } from './callouts.mjs';
+import { cleanHumanLabel, GLOBAL_LANDMARKS, isBboxInBounds, sanitizePublicText, selectCalloutControls } from './callouts.mjs';
 import { UxConfigError } from './config.mjs';
 
 export const GUIDE_INDEX_FILE = 'README.md';
@@ -70,33 +70,37 @@ const escapeMd = (text) =>
     .trim();
 
 const inferAppTitle = (targetDir, guideTitle, matrix) => {
-  if (guideTitle) return guideTitle;
+  const safeGuideTitle = sanitizePublicText(guideTitle);
+  if (safeGuideTitle) return safeGuideTitle;
   const pkgPath = join(targetDir, 'package.json');
   if (existsSync(pkgPath)) {
     try {
       const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
-      const fromPkg = humanizePackageName(pkg?.name);
+      const fromPkg = sanitizePublicText(humanizePackageName(pkg?.name));
       if (fromPkg) return fromPkg;
     } catch {
       // package.json inválido ou ilegível: segue para os próximos fallbacks.
     }
   }
-  const firstTitle = matrix.find((m) => m.signals?.pageTitle)?.signals?.pageTitle;
+  const firstTitle = matrix.find((m) => sanitizePublicText(m.signals?.pageTitle))?.signals?.pageTitle;
   if (firstTitle) {
     const parts = firstTitle.split(/\s+[|\-–—·]\s+/).map((p) => p.trim()).filter(Boolean);
-    if (parts.length > 1) return parts[parts.length - 1];
-    return firstTitle;
+    const candidate = parts.length > 1 ? parts[parts.length - 1] : firstTitle;
+    const safe = sanitizePublicText(candidate);
+    if (safe) return safe;
   }
   return 'Aplicação';
 };
 
 const inferFeatureTitle = (routeConfig, entries, appTitle, routeTitles = {}) => {
-  if (routeConfig?.title) return routeConfig.title;
+  const safeRouteTitle = sanitizePublicText(routeConfig?.title);
+  if (safeRouteTitle) return safeRouteTitle;
   const routePath = routeConfig?.path ?? entries[0]?.route;
-  if (routePath && routeTitles[routePath]) return routeTitles[routePath];
+  const safeMapTitle = routePath ? sanitizePublicText(routeTitles[routePath]) : null;
+  if (safeMapTitle) return safeMapTitle;
   const heading = entries.find((e) => cleanHumanLabel(e.signals?.heading))?.signals?.heading;
   if (heading) return heading.trim();
-  const pageTitle = entries.find((e) => e.signals?.pageTitle)?.signals?.pageTitle;
+  const pageTitle = entries.find((e) => sanitizePublicText(e.signals?.pageTitle))?.signals?.pageTitle;
   if (pageTitle) {
     const parts = pageTitle.split(/\s+[|\-–—·]\s+/).map((p) => p.trim()).filter(Boolean);
     const appLower = appTitle.toLowerCase();
@@ -111,10 +115,11 @@ const inferFeatureTitle = (routeConfig, entries, appTitle, routeTitles = {}) => 
 };
 
 const inferFeatureDescription = (routeConfig, entries, title) => {
-  if (routeConfig?.description) return routeConfig.description;
-  const meta = entries.find((e) => e.signals?.metaDescription)?.signals?.metaDescription;
+  const safeCfgDesc = sanitizePublicText(routeConfig?.description);
+  if (safeCfgDesc) return safeCfgDesc;
+  const meta = entries.map((e) => sanitizePublicText(e.signals?.metaDescription)).find(Boolean);
   if (meta) return meta;
-  const lead = entries.find((e) => e.signals?.leadText)?.signals?.leadText;
+  const lead = entries.map((e) => sanitizePublicText(e.signals?.leadText)).find(Boolean);
   if (lead) return lead;
   return `Funcionalidade **${title}** da aplicação.`;
 };
@@ -136,6 +141,14 @@ const copyAsset = (auditOutDir, assetsDir, sourceFile, targetFile) => {
   return targetFile;
 };
 
+const sanitizeCallouts = (list) =>
+  (list ?? [])
+    .map((c) => ({ number: c.number, label: sanitizePublicText(c.label) }))
+    .filter((c) => c.label);
+
+const calloutsEqual = (a, b) =>
+  a.length === b.length && a.every((item, i) => item.number === b[i].number && item.label === b[i].label);
+
 const buildVisualsForRoute = ({ entries, routeSlug, auditOutDir, assetsDir }) => {
   const byViewport = new Map();
   for (const entry of entries) {
@@ -150,6 +163,7 @@ const buildVisualsForRoute = ({ entries, routeSlug, auditOutDir, assetsDir }) =>
       sourceFile,
       assetName: `${routeSlug}-${toSlug(vpKey, 'screen')}-${toSlug(entry.theme, 'default')}.png`,
       applied: isThemeApplied(entry),
+      callouts: Array.isArray(entry.guideCallouts) ? sanitizeCallouts(entry.guideCallouts) : null,
     });
     byViewport.set(vpKey, group);
   }
@@ -163,7 +177,10 @@ const buildVisualsForRoute = ({ entries, routeSlug, auditOutDir, assetsDir }) =>
       const copied = copyAsset(auditOutDir, assetsDir, item.sourceFile, item.assetName);
       if (copied) themes.push({ name: item.name, file: copied, applied: item.applied });
     }
-    if (themes.length > 0) groups.push({ viewport: group.viewport, themes });
+    const primaryCandidate = selected[0];
+    if (themes.length > 0) {
+      groups.push({ viewport: group.viewport, themes, callouts: primaryCandidate?.callouts ?? null });
+    }
   }
   return groups.sort((a, b) => (b.viewport?.width ?? 0) - (a.viewport?.width ?? 0));
 };
@@ -226,15 +243,32 @@ const extractGlobalNavigation = (routeGroups) => {
   return globalItems;
 };
 
+const selectPrimaryEntry = (entries) => {
+  const withSignals = entries.filter((e) => e.signals);
+  const pool = withSignals.length > 0 ? withSignals : entries;
+  return [...pool].sort((a, b) => {
+    const widthDiff = (b.viewport?.width ?? 0) - (a.viewport?.width ?? 0);
+    if (widthDiff !== 0) return widthDiff;
+    const aLight = String(a.theme ?? '').toLowerCase() === 'light' ? 0 : 1;
+    const bLight = String(b.theme ?? '').toLowerCase() === 'light' ? 0 : 1;
+    if (aLight !== bLight) return aLight - bLight;
+    const aApplied = isThemeApplied(a) ? 0 : 1;
+    const bApplied = isThemeApplied(b) ? 0 : 1;
+    return aApplied - bApplied;
+  })[0];
+};
+
 const extractRouteDetails = (entries, globalNavKeys) => {
-  const primaryEntry =
-    [...entries].sort((a, b) => (b.viewport?.width ?? 0) - (a.viewport?.width ?? 0)).find((e) => e.signals) ?? entries[0];
+  const primaryEntry = selectPrimaryEntry(entries);
   const signals = primaryEntry?.signals;
-  if (!signals) return { actions: [], inputs: [], callouts: primaryEntry?.guideCallouts ?? [] };
+  const hasExplicitCallouts = Array.isArray(primaryEntry?.guideCallouts);
+  const explicitCallouts = hasExplicitCallouts ? sanitizeCallouts(primaryEntry.guideCallouts) : null;
+  if (!signals) return { actions: [], inputs: [], callouts: explicitCallouts ?? [] };
 
   const rawActions = [];
   for (const ctrl of signals.controlMap ?? []) {
     if (ctrl.disabled) continue;
+    if (ctrl.bbox && primaryEntry?.viewport && !isBboxInBounds(ctrl.bbox, primaryEntry.viewport)) continue;
     const label = cleanHumanLabel(ctrl.visibleText || ctrl.accessibleName);
     if (!label) continue;
     if (GLOBAL_LANDMARKS.has(ctrl.region?.landmark) && globalNavKeys.has(label.toLowerCase())) continue;
@@ -259,10 +293,9 @@ const extractRouteDetails = (entries, globalNavKeys) => {
     seenInputs.add(key);
     inputs.push(item);
   }
-  const callouts =
-    primaryEntry?.guideCallouts?.length > 0
-      ? primaryEntry.guideCallouts
-      : selectCalloutControls(signals.controlMap ?? [], { globalNavKeys });
+  const callouts = hasExplicitCallouts
+    ? explicitCallouts
+    : selectCalloutControls(signals.controlMap ?? [], { globalNavKeys, viewport: primaryEntry?.viewport ?? null });
   return { actions, inputs: inputs.slice(0, 12), callouts };
 };
 
@@ -305,6 +338,12 @@ const renderFeatureSection = (feature, { headingLevel, assetPrefix, includeBackL
       lines.push('<details>', `<summary>Ver visualização em ${escapeHtmlAttr(labels)}</summary>`, '');
       for (const group of secondary) {
         lines.push(`**${viewportDisplayLabel(group.viewport)}**`, '', renderVisualBlock(group, feature.title, assetPrefix), '');
+        if (group.callouts?.length > 0 && !calloutsEqual(group.callouts, feature.callouts ?? [])) {
+          for (const item of group.callouts) {
+            lines.push(`- **${item.number}. ${escapeMd(item.label)}**`);
+          }
+          lines.push('');
+        }
       }
       lines.push('</details>', '');
     }
@@ -479,15 +518,18 @@ export const generateProductGuide = ({ targetDir, auditOutDir, config, result })
     return { path: group.path, slug, anchor, title, description, visuals, actions, inputs, callouts };
   });
 
-  const flows = (result.flows ?? []).map((flow) => {
-    const slug = uniqueSlug(`fluxo-${toSlug(flow.name, 'fluxo')}`);
-    const anchor = uniqueGithubAnchor(toGithubAnchor(flow.name, slug));
+  const flows = (result.flows ?? []).map((flow, flowIdx) => {
+    const safeName = sanitizePublicText(flow.name) ?? `Fluxo ${flowIdx + 1}`;
+    const safeDescription = sanitizePublicText(flow.description);
+    const slug = uniqueSlug(`fluxo-${toSlug(safeName, 'fluxo')}`);
+    const anchor = uniqueGithubAnchor(toGithubAnchor(safeName, slug));
     const steps = (flow.steps ?? []).map((step) => {
       const targetName = `${slug}-passo-${step.number}.png`;
       const asset = copyAsset(auditOutDir, assetsDir, step.screenshot, targetName);
-      return { number: step.number, label: step.label, asset };
+      const safeLabel = sanitizePublicText(step.label) ?? 'Execute esta etapa';
+      return { number: step.number, label: safeLabel, asset };
     });
-    return { name: flow.name, description: flow.description ?? null, slug, anchor, steps };
+    return { name: safeName, description: safeDescription, slug, anchor, steps };
   });
 
   const mode = features.length > config.guide.splitAfter ? 'split' : 'single';
