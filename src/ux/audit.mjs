@@ -444,7 +444,11 @@ const runGuideFlows = async ({ browser, config, storageState, outDir, headers })
     try {
       await context.addInitScript(applyTheme, themeArgs(theme));
       const page = await context.newPage();
+      const routeConfig = config.routes.find((r) => r.path === flow.route);
       await page.goto(`${config.baseUrl}${flow.route}`, { waitUntil: 'networkidle', timeout: NAV_TIMEOUT });
+      if (routeConfig?.waitFor && page.waitForSelector) {
+        await page.waitForSelector(routeConfig.waitFor, { timeout: SELECTOR_TIMEOUT });
+      }
       await page.evaluate(applyThemeDom, themeArgs(theme));
 
       for (let i = 0; i < flow.steps.length; i++) {
@@ -472,10 +476,14 @@ const runGuideFlows = async ({ browser, config, storageState, outDir, headers })
           if (step.action === 'fill') await page.fill(step.selector, step.value, { timeout: SELECTOR_TIMEOUT });
           else await page.click(step.selector, { timeout: SELECTOR_TIMEOUT });
 
-          if (step.waitFor) await page.waitForSelector(step.waitFor, { timeout: SELECTOR_TIMEOUT });
-          else await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => {
-            // Aguardo breve opcional para estabilizar a tela após a ação.
-          });
+          if (step.waitFor) {
+            await page.waitForSelector(step.waitFor, { timeout: SELECTOR_TIMEOUT });
+            await page.waitForTimeout?.(250);
+          } else {
+            await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => {
+              // Aguardo breve opcional para estabilizar a tela após a ação.
+            });
+          }
 
           stepsOut.push({ number: stepNumber, label: stepLabel, screenshot: shotFile, annotated: layout.length > 0 });
         } catch (err) {

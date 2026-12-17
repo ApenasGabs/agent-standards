@@ -1068,3 +1068,110 @@ test('runUxAudit: aguarda waitForSelector nos fluxos, faz fallback de landmark e
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('runUxAudit: runGuideFlows aguarda route.waitFor antes do passo 1 e estabiliza após step.waitFor', async () => {
+  const dir = makeTempDir();
+  const events = [];
+  const fakeBrowser = {
+    newContext: async () => ({
+      addInitScript: async () => {},
+      newPage: async () => ({
+        on: () => {},
+        goto: async () => ({ status: () => 200 }),
+        url: () => 'https://app.test/lista',
+        click: async (sel) => events.push(`click:${sel}`),
+        fill: async (sel) => events.push(`fill:${sel}`),
+        waitForSelector: async (sel) => events.push(`wait:${sel}`),
+        waitForTimeout: async (ms) => events.push(`settle:${ms}`),
+        waitForLoadState: async () => {},
+        evaluate: async (fn, arg) => {
+          const src = fn.toString();
+          if (src.includes('maxTexts')) {
+            return {
+              htmlLang: 'pt-BR',
+              pageTitle: 'Lista',
+              heading: 'Lista',
+              metaDescription: null,
+              leadText: null,
+              canvas: 'rgb(255, 255, 255)',
+              hasPasswordField: false,
+              scrollWidth: 1440,
+              scrollHeight: 900,
+              innerWidth: 1440,
+              innerHeight: 900,
+              widest: null,
+              targets: [],
+              unnamed: [],
+              imagesWithoutAlt: [],
+              texts: [],
+              controlMap: [],
+              crampedTargets: [],
+              stickyHeader: null,
+              inputs: [],
+              nestedCards: [],
+              genericButtons: [],
+              disabledWithoutReason: [],
+            };
+          }
+          if (src.includes('querySelector')) {
+            events.push(`inspect:${arg}`);
+            return { bbox: { x: 40, y: 120, w: 120, h: 40 }, text: 'Alarmes', scrollHeight: 900 };
+          }
+          return undefined;
+        },
+        screenshot: async ({ path }) => {
+          const name = path.split('/').pop();
+          if (name.startsWith('flow__')) events.push(`shot:${name}`);
+          writeFileSync(path, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+        },
+      }),
+      close: async () => {},
+    }),
+    close: async () => {},
+  };
+
+  try {
+    const config = resolveAuditConfig(
+      {
+        baseUrl: 'https://app.test',
+        routes: [{ path: '/lista', waitFor: '[data-testid=list-ready]' }],
+        themes: [{ name: 'light' }],
+        viewports: [{ name: 'desktop', width: 1440, height: 900 }],
+        guide: {
+          enabled: true,
+          title: 'AppDemo',
+          flows: [
+            {
+              name: 'Abrir alarmes',
+              route: '/lista',
+              steps: [
+                {
+                  action: 'click',
+                  selector: '[data-testid=open-alarms]',
+                  label: 'Abrir alarmes',
+                  waitFor: '[data-testid=alarms-drawer]',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      { guide: true }
+    );
+
+    await runUxAudit({ target: dir, config, browser: fakeBrowser });
+    const flowStart = events.indexOf('wait:[data-testid=open-alarms]');
+    assert.equal(flowStart > 0, true, 'deve aguardar route.waitFor antes do passo 1');
+    assert.deepEqual(events.slice(flowStart - 1), [
+      'wait:[data-testid=list-ready]',
+      'wait:[data-testid=open-alarms]',
+      'inspect:[data-testid=open-alarms]',
+      'shot:flow__Abrir-alarmes__step-1.png',
+      'click:[data-testid=open-alarms]',
+      'wait:[data-testid=alarms-drawer]',
+      'settle:250',
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
