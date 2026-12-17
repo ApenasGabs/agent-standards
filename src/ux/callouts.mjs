@@ -11,6 +11,7 @@ const PRIVATE_IP_RE =
 const INTERNAL_HOST_RE =
   /(?:\[::1\]|(?<![\w:])::1(?![\w:])|\b(?:localhost|host\.docker\.internal)(?::\d+)?\b|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:local|internal|lan|home\.arpa)(?::\d+)?\b)/i;
 const URL_SCHEME_RE = /\b(?:https?|wss?):\/\/\S+/i;
+const TECHNICAL_TOKEN_RE = /(?:^[#.[][\w-]+|^(?:div|span|button|input|a|nav|header|footer|section|main)(?:\.|#|\[)|\bdata-testid\s*=)/i;
 
 export const hasPrivateOrInternalEndpoint = (text) => {
   if (typeof text !== 'string' || !text) return false;
@@ -21,7 +22,7 @@ export const sanitizePublicText = (text) => {
   if (typeof text !== 'string') return null;
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return null;
-  if (hasPrivateOrInternalEndpoint(normalized) || URL_SCHEME_RE.test(normalized)) return null;
+  if (hasPrivateOrInternalEndpoint(normalized) || URL_SCHEME_RE.test(normalized) || TECHNICAL_TOKEN_RE.test(normalized)) return null;
   return normalized;
 };
 
@@ -29,11 +30,7 @@ export const looksTechnical = (text) => {
   if (!text) return true;
   const trimmed = text.trim();
   if (trimmed.length < 2 || trimmed.length > 80) return true;
-  if (/^[#.[][\w-]+/.test(trimmed)) return true;
-  if (/^(div|span|button|input|a|nav|header|footer|section|main)(\.|#|\[)/i.test(trimmed)) return true;
-  if (/\bdata-testid\s*=/i.test(trimmed)) return true;
-  if (URL_SCHEME_RE.test(trimmed) || hasPrivateOrInternalEndpoint(trimmed)) return true;
-  return false;
+  return sanitizePublicText(trimmed) === null;
 };
 
 export const cleanHumanLabel = (text) => {
@@ -44,8 +41,8 @@ export const cleanHumanLabel = (text) => {
 
 export const isBboxInBounds = (bbox, viewport) => {
   if (!bbox || bbox.w <= 0 || bbox.h <= 0) return false;
-  if (bbox.y + bbox.h <= 0) return false;
-  if (viewport?.width > 0 && (bbox.x + bbox.w <= 0 || bbox.x >= viewport.width)) return false;
+  if (bbox.x + bbox.w <= 0 || bbox.y + bbox.h <= 0) return false;
+  if (viewport?.width > 0 && bbox.x >= viewport.width) return false;
   return true;
 };
 
@@ -161,7 +158,7 @@ export const computeCalloutLayout = (controls, viewport, scrollHeight = null) =>
         };
         const badgeCollisions = placedBadges.filter((b) => rectsOverlap(candidate, b, BADGE_PAD)).length;
         const targetCollisions = targetRects.filter((t) => rectsOverlap(candidate, t, 2)).length;
-        const score = badgeCollisions * 1000 + targetCollisions * 10 + (baseIndex + i);
+        const score = badgeCollisions * 10_000 + targetCollisions * 100 + (baseIndex + i);
         if (score < bestScore) {
           bestScore = score;
           best = candidate;
@@ -170,7 +167,7 @@ export const computeCalloutLayout = (controls, viewport, scrollHeight = null) =>
     };
 
     evaluateCandidates(rawCandidates, 0);
-    if (bestScore >= 1000) {
+    if (bestScore >= 100) {
       evaluateCandidates(buildFallbackCandidates({ x, y, w, h, cy }), rawCandidates.length);
     }
 

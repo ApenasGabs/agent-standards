@@ -141,6 +141,14 @@ const copyAsset = (auditOutDir, assetsDir, sourceFile, targetFile) => {
   return targetFile;
 };
 
+const sanitizeCallouts = (list) =>
+  (list ?? [])
+    .map((c) => ({ number: c.number, label: sanitizePublicText(c.label) }))
+    .filter((c) => c.label);
+
+const calloutsEqual = (a, b) =>
+  a.length === b.length && a.every((item, i) => item.number === b[i].number && item.label === b[i].label);
+
 const buildVisualsForRoute = ({ entries, routeSlug, auditOutDir, assetsDir }) => {
   const byViewport = new Map();
   for (const entry of entries) {
@@ -155,6 +163,7 @@ const buildVisualsForRoute = ({ entries, routeSlug, auditOutDir, assetsDir }) =>
       sourceFile,
       assetName: `${routeSlug}-${toSlug(vpKey, 'screen')}-${toSlug(entry.theme, 'default')}.png`,
       applied: isThemeApplied(entry),
+      callouts: Array.isArray(entry.guideCallouts) ? sanitizeCallouts(entry.guideCallouts) : null,
     });
     byViewport.set(vpKey, group);
   }
@@ -168,7 +177,10 @@ const buildVisualsForRoute = ({ entries, routeSlug, auditOutDir, assetsDir }) =>
       const copied = copyAsset(auditOutDir, assetsDir, item.sourceFile, item.assetName);
       if (copied) themes.push({ name: item.name, file: copied, applied: item.applied });
     }
-    if (themes.length > 0) groups.push({ viewport: group.viewport, themes });
+    const primaryCandidate = selected[0];
+    if (themes.length > 0) {
+      groups.push({ viewport: group.viewport, themes, callouts: primaryCandidate?.callouts ?? null });
+    }
   }
   return groups.sort((a, b) => (b.viewport?.width ?? 0) - (a.viewport?.width ?? 0));
 };
@@ -250,11 +262,7 @@ const extractRouteDetails = (entries, globalNavKeys) => {
   const primaryEntry = selectPrimaryEntry(entries);
   const signals = primaryEntry?.signals;
   const hasExplicitCallouts = Array.isArray(primaryEntry?.guideCallouts);
-  const explicitCallouts = hasExplicitCallouts
-    ? primaryEntry.guideCallouts
-        .map((c) => ({ number: c.number, label: sanitizePublicText(c.label) }))
-        .filter((c) => c.label)
-    : null;
+  const explicitCallouts = hasExplicitCallouts ? sanitizeCallouts(primaryEntry.guideCallouts) : null;
   if (!signals) return { actions: [], inputs: [], callouts: explicitCallouts ?? [] };
 
   const rawActions = [];
@@ -330,6 +338,12 @@ const renderFeatureSection = (feature, { headingLevel, assetPrefix, includeBackL
       lines.push('<details>', `<summary>Ver visualização em ${escapeHtmlAttr(labels)}</summary>`, '');
       for (const group of secondary) {
         lines.push(`**${viewportDisplayLabel(group.viewport)}**`, '', renderVisualBlock(group, feature.title, assetPrefix), '');
+        if (group.callouts?.length > 0 && !calloutsEqual(group.callouts, feature.callouts ?? [])) {
+          for (const item of group.callouts) {
+            lines.push(`- **${item.number}. ${escapeMd(item.label)}**`);
+          }
+          lines.push('');
+        }
       }
       lines.push('</details>', '');
     }
@@ -512,7 +526,7 @@ export const generateProductGuide = ({ targetDir, auditOutDir, config, result })
     const steps = (flow.steps ?? []).map((step) => {
       const targetName = `${slug}-passo-${step.number}.png`;
       const asset = copyAsset(auditOutDir, assetsDir, step.screenshot, targetName);
-      const safeLabel = cleanHumanLabel(step.label) ?? sanitizePublicText(step.label) ?? 'Execute esta etapa';
+      const safeLabel = sanitizePublicText(step.label) ?? 'Execute esta etapa';
       return { number: step.number, label: safeLabel, asset };
     });
     return { name: safeName, description: safeDescription, slug, anchor, steps };

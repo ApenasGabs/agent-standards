@@ -621,7 +621,7 @@ test('runUxAudit: captura print limpo e print anotado com overlay + executa flux
   }
 });
 
-test('computeCalloutLayout: resolve barras compactas em mobile 375px sem sobreposição de badges', () => {
+test('computeCalloutLayout: resolve barras compactas em mobile 375px sem sobreposição de badges ou controles', () => {
   const viewport = { width: 375, height: 812 };
   const controls = Array.from({ length: 6 }, (_, i) => ({
     number: i + 1,
@@ -636,6 +636,12 @@ test('computeCalloutLayout: resolve barras compactas em mobile 375px sem sobrepo
     assert.equal(item.badge.y >= 6, true, `badge ${item.number} vazou no topo`);
     assert.equal(item.badge.x + CALLOUT_BADGE_SIZE <= viewport.width - 6, true, `badge ${item.number} vazou à direita`);
     assert.equal(item.badge.y + CALLOUT_BADGE_SIZE <= viewport.height - 6, true, `badge ${item.number} vazou embaixo`);
+    for (const targetItem of layout) {
+      const a = item.badge;
+      const t = targetItem.target;
+      const coversButton = a.x < t.x + t.w && a.x + a.w > t.x && a.y < t.y + t.h && a.y + a.h > t.y;
+      assert.equal(coversButton, false, `badge ${item.number} cobriu o controle ${targetItem.number}`);
+    }
   }
 
   for (let i = 0; i < layout.length; i++) {
@@ -719,11 +725,18 @@ test('GLOBAL_LANDMARKS: reconhece tags HTML5 header/nav/footer sem role explíci
   }
 });
 
-test('inspectFlowStepTarget: soma scrollX/scrollY para elementos no fluxo e preserva coords de elementos fixed', () => {
+test('inspectFlowStepTarget: soma scrollX/scrollY, pula duplicata oculta, preserva fixed e trata seletor Playwright sem lançar', () => {
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   const prevStyle = globalThis.getComputedStyle;
   try {
+    const hiddenBtn = {
+      nodeType: 1,
+      parentElement: null,
+      innerText: 'Oculto',
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }),
+      getAttribute: () => null,
+    };
     const flowBtn = {
       nodeType: 1,
       parentElement: null,
@@ -742,9 +755,19 @@ test('inspectFlowStepTarget: soma scrollX/scrollY para elementos no fluxo e pres
     globalThis.document = {
       documentElement: { scrollHeight: 2200 },
       body: { scrollHeight: 2200 },
-      querySelector: (sel) => (sel === '#flow-btn' ? flowBtn : sel === '#fixed-btn' ? fixedBtn : null),
+      querySelectorAll: (sel) => {
+        if (sel.startsWith('text=')) throw new SyntaxError('Invalid selector');
+        if (sel === '#flow-btn') return [hiddenBtn, flowBtn];
+        if (sel === '#fixed-btn') return [fixedBtn];
+        return [];
+      },
     };
-    globalThis.getComputedStyle = (el) => ({ position: el === fixedBtn ? 'fixed' : 'static' });
+    globalThis.getComputedStyle = (el) => ({
+      position: el === fixedBtn ? 'fixed' : 'static',
+      display: el === hiddenBtn ? 'none' : 'block',
+      visibility: 'visible',
+      opacity: '1',
+    });
 
     const flowTarget = inspectFlowStepTarget('#flow-btn');
     assert.deepEqual(flowTarget.bbox, { x: 50, y: 750, w: 140, h: 44 });
@@ -752,6 +775,8 @@ test('inspectFlowStepTarget: soma scrollX/scrollY para elementos no fluxo e pres
 
     const fixedTarget = inspectFlowStepTarget('#fixed-btn');
     assert.deepEqual(fixedTarget.bbox, { x: 1280, y: 20, w: 120, h: 40 });
+
+    assert.equal(inspectFlowStepTarget('text=Confirmar envio'), null);
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
@@ -759,8 +784,8 @@ test('inspectFlowStepTarget: soma scrollX/scrollY para elementos no fluxo e pres
   }
 });
 
-test('generateProductGuide: bloqueia IPs privados, localhost e URLs internas em todos os campos públicos', () => {
-  assert.equal(hasPrivateOrInternalEndpoint('192.168.31.5:8088'), true);
+test('generateProductGuide: bloqueia IPs privados, localhost, URLs internas e seletores técnicos em todos os campos públicos', () => {
+  assert.equal(hasPrivateOrInternalEndpoint('192.168.1.10:8080'), true);
   assert.equal(hasPrivateOrInternalEndpoint('http://10.0.0.15/api'), true);
   assert.equal(hasPrivateOrInternalEndpoint('172.16.4.2'), true);
   assert.equal(hasPrivateOrInternalEndpoint('127.0.0.1:3000'), true);
@@ -770,7 +795,9 @@ test('generateProductGuide: bloqueia IPs privados, localhost e URLs internas em 
   assert.equal(hasPrivateOrInternalEndpoint('servidor.local'), true);
   assert.equal(hasPrivateOrInternalEndpoint('Salvar no armazenamento local'), false);
   assert.equal(sanitizePublicText('Versão 2.1 estável no ambiente local'), 'Versão 2.1 estável no ambiente local');
-  assert.equal(sanitizePublicText('Conectar em ws://192.168.31.5:9222'), null);
+  assert.equal(sanitizePublicText('Conectar em ws://192.168.1.10:9000'), null);
+  assert.equal(sanitizePublicText('#btn-submit'), null);
+  assert.equal(sanitizePublicText('[data-testid=save-btn]'), null);
 
   const dir = makeTempDir();
   try {
@@ -781,12 +808,12 @@ test('generateProductGuide: bloqueia IPs privados, localhost e URLs internas em 
 
     const config = resolveAuditConfig(
       {
-        baseUrl: 'http://192.168.31.5:3101',
+        baseUrl: 'http://192.168.1.10:3001',
         routes: ['/painel'],
         guide: {
           enabled: true,
           title: 'Meu Produto',
-          routeTitles: { '/painel': 'Painel http://192.168.31.5:3101' },
+          routeTitles: { '/painel': 'Painel http://192.168.1.10:3001' },
         },
       },
       { guide: true }
@@ -806,12 +833,12 @@ test('generateProductGuide: bloqueia IPs privados, localhost e URLs internas em 
             metaDescription: 'Conecte em http://172.16.0.5:8080 para administrar.',
             leadText: 'Endpoint interno em service.internal:9000/status.',
             controlMap: [
-              { role: 'button', visibleText: 'Abrir 192.168.31.5:8088', region: { landmark: 'main' } },
-              { role: 'button', visibleText: 'ws://127.0.0.1:9222', region: { landmark: 'main' } },
+              { role: 'button', visibleText: 'Abrir 192.168.1.10:8080', region: { landmark: 'main' } },
+              { role: 'button', visibleText: 'ws://127.0.0.1:9000', region: { landmark: 'main' } },
               { role: 'button', visibleText: 'Atualizar lista', region: { landmark: 'main' } },
             ],
             inputs: [
-              { selector: '#host', type: 'text', label: 'http://dell.local:3101', placeholder: 'localhost:3000' },
+              { selector: '#host', type: 'text', label: 'http://app.local:3001', placeholder: 'localhost:3000' },
               { selector: '#search', type: 'search', label: 'Buscar item', placeholder: 'Nome do item' },
             ],
           },
@@ -820,10 +847,13 @@ test('generateProductGuide: bloqueia IPs privados, localhost e URLs internas em 
       ],
       flows: [
         {
-          name: 'Fluxo 192.168.31.5',
+          name: 'Fluxo 192.168.1.10',
           description: 'Acessa http://localhost:3000/admin.',
           route: '/painel',
-          steps: [{ number: 1, label: 'Abrir http://10.0.0.1/panel', screenshot: 'flow__acesso__step-1.png' }],
+          steps: [
+            { number: 1, label: 'Abrir http://10.0.0.1/panel', screenshot: 'flow__acesso__step-1.png' },
+            { number: 2, label: '[data-testid=secret-btn]', screenshot: 'flow__acesso__step-1.png' },
+          ],
         },
       ],
     };
@@ -834,7 +864,18 @@ test('generateProductGuide: bloqueia IPs privados, localhost e URLs internas em 
     assert.match(md, /\*\*1\. Atualizar lista\*\*/);
     assert.match(md, /\*\*Buscar item\*\*/);
 
-    for (const leaked of ['192.168.31.5', '10.0.0.8', '10.0.0.1', '172.16.0.5', '127.0.0.1', 'localhost', 'service.internal', 'dell.local', 'ws://']) {
+    for (const leaked of [
+      '192.168.1.10',
+      '10.0.0.8',
+      '10.0.0.1',
+      '172.16.0.5',
+      '127.0.0.1',
+      'localhost',
+      'service.internal',
+      'app.local',
+      'ws://',
+      'data-testid=secret-btn',
+    ]) {
       assert.equal(md.includes(leaked), false, `Vazamento interno detectado no guia: ${leaked}`);
     }
   } finally {
@@ -842,7 +883,7 @@ test('generateProductGuide: bloqueia IPs privados, localhost e URLs internas em 
   }
 });
 
-test('generateProductGuide: respeita sincronia 1-para-1 com guideCallouts vazio e prioriza tema light na entrada primária', () => {
+test('generateProductGuide: respeita sincronia 1-para-1 com guideCallouts vazio, prioriza light e exibe legenda divergente no mobile', () => {
   const dir = makeTempDir();
   try {
     const auditOutDir = join(dir, '.ux-review');
@@ -850,6 +891,7 @@ test('generateProductGuide: respeita sincronia 1-para-1 com guideCallouts vazio 
     writeFakePng(auditOutDir, 'vazio__light__1440x900.png');
     writeFakePng(auditOutDir, 'inicio__dark__1440x900__guide.png');
     writeFakePng(auditOutDir, 'inicio__light__1440x900__guide.png');
+    writeFakePng(auditOutDir, 'inicio__light__375x812__guide.png');
 
     const config = resolveAuditConfig(
       {
@@ -860,6 +902,7 @@ test('generateProductGuide: respeita sincronia 1-para-1 com guideCallouts vazio 
       { guide: true, guideTitle: 'SyncApp' }
     );
     const vp = { name: 'desktop', width: 1440, height: 900, touch: false };
+    const mobileVp = { name: 'mobile', width: 375, height: 812, touch: true };
     const result = {
       matrix: [
         {
@@ -896,6 +939,16 @@ test('generateProductGuide: respeita sincronia 1-para-1 com guideCallouts vazio 
           signals: { heading: 'Início', controlMap: [], inputs: [] },
           findings: [],
         },
+        {
+          route: '/inicio',
+          theme: 'light',
+          viewport: mobileVp,
+          screenshot: 'inicio__light__375x812__guide.png',
+          guideScreenshot: 'inicio__light__375x812__guide.png',
+          guideCallouts: [{ number: 1, label: 'Ação mobile responsiva' }],
+          signals: { heading: 'Início', controlMap: [], inputs: [] },
+          findings: [],
+        },
       ],
     };
 
@@ -906,6 +959,8 @@ test('generateProductGuide: respeita sincronia 1-para-1 com guideCallouts vazio 
     // Em /inicio a imagem exibida é light, então o callout primário deve vir da entrada light
     assert.match(md, /- \*\*1\. Ação tema claro\*\*/);
     assert.equal(md.includes('Ação tema escuro'), false);
+    // Mobile com callouts diferentes exibe sua legenda 1-para-1 dentro do <details>
+    assert.match(md, /- \*\*1\. Ação mobile responsiva\*\*/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
