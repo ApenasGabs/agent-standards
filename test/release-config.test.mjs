@@ -57,9 +57,9 @@ test('.github/workflows/release.yml valida antes de publicar e mantém o repo ze
   assert.match(workflow, /needs:\s*validate/);
   assert.match(workflow, /fetch-depth:\s*0/);
   assert.match(workflow, /uses:\s*cycjimmy\/semantic-release-action@v6/);
-  assert.match(workflow, /@semantic-release\/changelog/);
-  assert.match(workflow, /@semantic-release\/git/);
-  assert.match(workflow, /conventional-changelog-conventionalcommits/);
+  assert.match(workflow, /@semantic-release\/changelog@6/);
+  assert.match(workflow, /@semantic-release\/git@10/);
+  assert.match(workflow, /conventional-changelog-conventionalcommits@9/);
   assert.match(workflow, /GITHUB_STEP_SUMMARY/);
   assert.doesNotMatch(workflow, /npm\s+ci/, 'não deve depender de package-lock.json inexistente');
 });
