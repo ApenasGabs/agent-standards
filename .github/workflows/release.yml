@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  validate:
+    name: 🧪 Validate before Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v4
+
+      - name: 🟢 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Smoke Test CLI
+        run: node bin/agent-standards.mjs --help
+
+      - name: Test Auto-Discovery
+        run: node bin/agent-standards.mjs discover
+
+      - name: Run Unit Tests
+        run: npm test
+
+  release:
+    name: 📦 Semantic Release
+    runs-on: ubuntu-latest
+    needs: validate
+    outputs:
+      published: ${{ steps.semantic.outputs.new_release_published }}
+      version: ${{ steps.semantic.outputs.new_release_version }}
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: 🟢 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 🏷️ Avaliar e Gerar Release
+        id: semantic
+        uses: cycjimmy/semantic-release-action@v6
+        with:
+          extra_plugins: |
+            @semantic-release/changelog
+            @semantic-release/git
+            conventional-changelog-conventionalcommits
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: "📋 Log: Resumo da Execução"
+        env:
+          NEW_RELEASE_PUBLISHED: ${{ steps.semantic.outputs.new_release_published }}
+          NEW_RELEASE_VERSION: ${{ steps.semantic.outputs.new_release_version }}
+        run: |
+          if [ "$NEW_RELEASE_PUBLISHED" = "true" ]; then
+            echo "### 🚀 Release Gerada com Sucesso!" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **Versão:** v${NEW_RELEASE_VERSION}" >> "$GITHUB_STEP_SUMMARY"
+            echo "- \`CHANGELOG.md\` e \`package.json\` atualizados automaticamente." >> "$GITHUB_STEP_SUMMARY"
+            echo "- GitHub Release e tag \`v${NEW_RELEASE_VERSION}\` publicadas." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### ⏸️ Nenhuma release gerada" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Os commits deste push não exigem uma nova versão (ex: chore, docs, ci)." >> "$GITHUB_STEP_SUMMARY"
+          fi
