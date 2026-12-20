@@ -77,6 +77,13 @@ Any checked item = **Rejected**. Cite exact location (`route · theme · viewpor
 - [ ] Any configured theme has unreadable text, disappearing icons, or surfaces indistinguishable from the background
 - [ ] Colors or spacing outside project design tokens (partially caught by static UX rules)
 
+**G. Design & Prototype Parity (when issue/spec references Penpot, Figma, or `docs/prototipo/*.png`)**
+- [ ] Prototype images were NOT opened side by side with the rendered screenshots (reading text summaries alone is an automatic rejection)
+- [ ] Header, top bar, logo/branding, or navigation controls differ from the approved prototype (e.g., legacy header left behind or misplaced action buttons)
+- [ ] Component structure diverges from the prototype (e.g., items specified as a clean list with `1px` dividers wrapped in bordered cards/boxes)
+- [ ] Visual details or data cues from the prototype are missing or distorted (e.g., scale ticks/rulers, chart style, icon placement, vertical section order, or disproportionate empty-state typography)
+- [ ] Light/dark theme surfaces, contrast, or spacing visibly drift from the approved prototype screens
+
 ## Verdict Format
 
 Post the review on the PR using this exact structure:
@@ -95,6 +102,7 @@ Post the review on the PR using this exact structure:
 
 ### Verified
 - Screenshots inspected: <list>
+- Prototype screens compared: <list of prototype PNGs/boards or N/A>
 - ux-audit: 🔴 0 · 🟡 3 (rationale for accepted warnings)
 ```
 
@@ -108,6 +116,7 @@ Ask that every UI-impacting issue include this block so the `Spec` review axis v
 ```markdown
 ## UX
 - Affected screens/routes: `/route`
+- Reference prototype: <Penpot link or `docs/prototipo/telas/*.png` paths>
 - Empty state: <what appears and the next action>
 - Loading & error: <expected feedback>
 - Mobile (375px): <layout adaptation>
