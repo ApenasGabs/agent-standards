@@ -1,6 +1,6 @@
 {
   "name": "@apenasgabs/agent-standards",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Universal Agent Standards Engine — Discover, generate, and enforce custom coding & architecture standards across Antigravity (AGY), Claude Code, Cursor, and GitHub Actions.",
   "type": "module",
   "main": "src/index.mjs",

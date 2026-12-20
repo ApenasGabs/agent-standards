@@ -5,6 +5,12 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [1.1.0](https://github.com/ApenasGabs/agent-standards/compare/v1.0.0...v1.1.0) (2026-12-20)
+
+### ✨ Features
+
+* **ux-reviewer:** adicionar Bloco G de paridade visual com protótipo aprovado (Refs [#35](https://github.com/ApenasGabs/agent-standards/issues/35)) ([611ab67](https://github.com/ApenasGabs/agent-standards/commit/611ab67ca119a9c5acb722c4495a28bf649b3e58))
+
 ## 1.0.0 (2026-12-19)
 
 ### ✨ Features
