@@ -9,7 +9,9 @@
       "blockHardcodedColors": true,
       "blockSlopPatterns": true,
       "blockEmojiInUi": true,
-      "requireAccessibleIconButton": true
+      "requireAccessibleIconButton": true,
+      "blockArbitraryValues": true,
+      "requireUiPrimitives": true
     }
   },
   "ux": {

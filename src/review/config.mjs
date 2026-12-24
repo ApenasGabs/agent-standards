@@ -18,6 +18,8 @@ export const SUPPORTED_RULES = {
   'ux.blockSlopPatterns': [true, false],
   'ux.blockEmojiInUi': [true, false],
   'ux.requireAccessibleIconButton': [true, false],
+  'ux.blockArbitraryValues': [true, false],
+  'ux.requireUiPrimitives': [true, false],
 };
 
 export class ConfigError extends Error {}

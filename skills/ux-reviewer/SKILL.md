@@ -77,12 +77,22 @@ Any checked item = **Rejected**. Cite exact location (`route · theme · viewpor
 - [ ] Any configured theme has unreadable text, disappearing icons, or surfaces indistinguishable from the background
 - [ ] Colors or spacing outside project design tokens (partially caught by static UX rules)
 
-**G. Design & Prototype Parity (when issue/spec references Penpot, Figma, or `docs/prototipo/*.png`)**
+**G. Design & Prototype Parity (when issue/spec references a FigCraft Hub file, Figma, or `docs/prototipo/*.png`)**
 - [ ] Prototype images were NOT opened side by side with the rendered screenshots (reading text summaries alone is an automatic rejection)
 - [ ] Header, top bar, logo/branding, or navigation controls differ from the approved prototype (e.g., legacy header left behind or misplaced action buttons)
 - [ ] Component structure diverges from the prototype (e.g., items specified as a clean list with `1px` dividers wrapped in bordered cards/boxes)
 - [ ] Visual details or data cues from the prototype are missing or distorted (e.g., scale ticks/rulers, chart style, icon placement, vertical section order, or disproportionate empty-state typography)
 - [ ] Light/dark theme surfaces, contrast, or spacing visibly drift from the approved prototype screens
+
+**H. Internal App Coherence (always: compare with sibling screens of the same app)**
+Each app may have its own visual personality; what must not vary is the app *against itself*. Render 2–3 existing sibling screens that share patterns with the change (same navigation level, another modal/sheet, another form or list) and open them side by side with the new screenshots.
+- [ ] Sibling screens were NOT rendered and compared (comparing only against the prototype is incomplete)
+- [ ] Same role, different implementation: a modal/sheet with a different backdrop, radius, header, close affordance, or entry animation than the app's existing ones
+- [ ] Buttons of the same hierarchy (primary/secondary/destructive) differ in height, radius, weight, or casing from the rest of the app
+- [ ] Header/top bar, page padding, or section spacing differ from screens at the same navigation level
+- [ ] Type step outside the app's scale (e.g., a new `text-[11px]` micro label when the app already has a micro style), or the same role (section title, caption, metric) rendered with different sizes/weights
+- [ ] Empty/loading/error states built differently from the app's existing ones (different skeleton, spinner, illustration, or copy pattern)
+- [ ] Static findings `ux-reuse-ui-primitives` or `ux-no-arbitrary-values` in the diff left without a fix or a written justification
 
 ## Verdict Format
 
@@ -103,6 +113,7 @@ Post the review on the PR using this exact structure:
 ### Verified
 - Screenshots inspected: <list>
 - Prototype screens compared: <list of prototype PNGs/boards or N/A>
+- Sibling screens compared (Block H): <routes/modals of the same app>
 - ux-audit: 🔴 0 · 🟡 3 (rationale for accepted warnings)
 ```
 
@@ -116,7 +127,8 @@ Ask that every UI-impacting issue include this block so the `Spec` review axis v
 ```markdown
 ## UX
 - Affected screens/routes: `/route`
-- Reference prototype: <Penpot link or `docs/prototipo/telas/*.png` paths>
+- Reference prototype: <FigCraft Hub file/board link or `docs/prototipo/telas/*.png` paths>
+- Sibling screens to stay coherent with: <existing routes/modals that share the pattern>
 - Empty state: <what appears and the next action>
 - Loading & error: <expected feedback>
 - Mobile (375px): <layout adaptation>
