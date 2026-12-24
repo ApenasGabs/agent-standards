@@ -96,3 +96,63 @@ test('config e perfil: chaves aceitas, valor inválido rejeitado, kraken liga as
   assert.deepEqual(ids('<p className="text-[11px]">x</p>', 'src/A.tsx', {}), [], 'desligada por padrão sem config');
 });
 
+
+// ── Regressões da revisão do PR #38 ──────────────────────────────────────
+
+test('regressão: Sass indentado não atravessa linha nem acusa legado (catraca)', () => {
+  const sass = '.a\n  padding: 4px\n  color: red\n  width: 13px';
+  assert.deepEqual(ids(sass, 'src/a.sass', RULES, new Set([3])), []);
+  assert.deepEqual(ids('.a\n  padding: 0\n  width: 13px', 'src/a.sass'), []);
+  assert.deepEqual(ids('.a\n  padding: 13px\n  color: red', 'src/a.sass'), ['ux-no-arbitrary-values:2']);
+});
+
+test('regressão: definição de token Sass/Less passa; consumo cru não', () => {
+  assert.deepEqual(ids('$padding: 13px;\n@radius: 6px;', 'src/_tokens.scss'), []);
+  assert.deepEqual(ids('.a { padding: 13px; }', 'src/a.less'), ['ux-no-arbitrary-values:1']);
+  assert.deepEqual(ids('.a { padding: $padding; }', 'src/a.scss'), []);
+});
+
+test('regressão: Tailwind com zero e atalho `[--var]` passam', () => {
+  assert.deepEqual(ids('<p className="p-[0px] m-[0] p-[--space-3] gap-[--g]" />'), []);
+});
+
+test('regressão: style inline com múltiplos valores, Start/End e objetos aninhados', () => {
+  assert.deepEqual(ids("<div style={{ padding: '0 16px' }} />"), ['ux-no-arbitrary-values:1']);
+  assert.deepEqual(ids("<div style={{ padding: '0px 8px' }} />"), ['ux-no-arbitrary-values:1']);
+  assert.deepEqual(ids('<div style={{ marginInlineStart: 8 }} />'), ['ux-no-arbitrary-values:1']);
+  assert.deepEqual(ids('<div style={{ a: { b: { c: 1 }}, padding: 8 }} />'), ['ux-no-arbitrary-values:1']);
+  assert.deepEqual(ids("<div style={{ padding: '0 0' }} />"), []);
+});
+
+test('regressão: Vue/Svelte/HTML checam <style> e style="…"', () => {
+  const vue = '<template>\n  <p style="margin: 13px">x</p>\n</template>\n<style scoped>\n.a { padding: 13px; }\n.b { padding: var(--s); }\n</style>';
+  assert.deepEqual(ids(vue, 'src/A.vue'), ['ux-no-arbitrary-values:2', 'ux-no-arbitrary-values:5']);
+  assert.deepEqual(ids('<p style="margin: 0">x</p>', 'src/a.html'), []);
+});
+
+test('regressão: import de Button exige import real (sem `;`, sem `type`, sem ButtonGroup)', () => {
+  const noSemi = "import React from 'react'\nconst C = () => <div>Press Button now {Array.from(x)}<button>a</button></div>";
+  assert.deepEqual(ids(noSemi), []);
+  assert.deepEqual(ids("import type { Button } from './ui'\n<button>a</button>"), []);
+  assert.deepEqual(ids("import { ButtonGroup } from './ui'\n<button>a</button>"), []);
+  assert.deepEqual(ids("import React from 'react'\nimport {\n  Card,\n  Button,\n} from './ui'\n<button>a</button>"), ['ux-reuse-ui-primitives:6']);
+});
+
+test('regressão: overlay só em classes, sem `inset-0.5` nem texto de UI', () => {
+  assert.deepEqual(ids('<div className="fixed inset-0.5" />'), []);
+  assert.deepEqual(ids('<p>Bug fixed: inset-0 now works</p>'), []);
+  assert.deepEqual(ids('<div className={`fixed ${open ? "inset-0" : ""}`} />'), [], 'classes condicionais em strings separadas não somam');
+  assert.deepEqual(ids('<div className={cn("z-50 fixed inset-0", x)} />'), ['ux-reuse-ui-primitives:1']);
+});
+
+test('regressão: pasta `ui/` só é kit quando é a pasta de componentes', () => {
+  for (const f of ['ui/src/pages/Checkout.tsx', 'src/features/ui/SettingsPage.tsx']) assert.equal(isUiKitFile(f), false, f);
+  for (const f of ['src/ui/Sheet.tsx', 'packages/ui/src/Card.tsx', 'lib/ui/x.tsx', 'shared/ui/y.tsx']) assert.equal(isUiKitFile(f), true, f);
+});
+
+test('regressão: desempenho linear em arquivo grande sem `;`', () => {
+  const big = Array.from({ length: 8000 }, (_, i) => `const v${i} = <p>Button ${i}</p>`).join('\n');
+  const t0 = performance.now();
+  check(big);
+  assert.ok(performance.now() - t0 < 1500, 'abaixo de 1,5 s');
+});

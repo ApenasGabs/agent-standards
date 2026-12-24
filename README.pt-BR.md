@@ -233,12 +233,12 @@ Interface ruim raramente aparece no diff: ela aparece na tela. O Eixo UX tem tr�
 | `blockSlopPatterns` | 🟡 | Estética genérica de IA: gradiente roxo/rosa, `backdrop-blur`, `shadow-2xl`/glow, `border-l-4`, `bg-clip-text` |
 | `blockEmojiInUi` | 🟡 | Emoji em texto JSX/markup e em `aria-label`, `title`, `placeholder`, `alt`, `label` |
 | `requireAccessibleIconButton` | 🟡 | `<button>`/`<IconButton>` só com ícone e sem `aria-label`/`title`/`sr-only` |
-| `blockArbitraryValues` | 🟡 | Espaçamento, raio e tipografia fora da escala: Tailwind arbitrário (`p-[13px]`, `text-[11px]`, `rounded-[10px]`, `tracking-[0.12em]`), CSS cru (`padding: 13px`) e `style={{ padding: 16 }}`. `env()`, `var()`, `theme()`, `0` e definição de token passam |
+| `blockArbitraryValues` | 🟡 | Espaçamento, raio e tipografia fora da escala: Tailwind arbitrário (`p-[13px]`, `text-[11px]`, `rounded-[10px]`, `tracking-[0.12em]`), CSS cru (`padding: 13px` em `.css`/`.scss`/`.sass`/`.less` e em `<style>`/`style="…"` de Vue, Svelte, Astro e HTML) e `style={{ padding: 16 }}`. `env()`, `var()`, `theme()`, `[--token]`, `0` e definição de token (`--x:`, `$x:`, `@x:`) passam |
 | `requireUiPrimitives` | 🟡 | Primitiva reimplementada fora do kit do app: overlay `fixed inset-0`, `<dialog>` próprio e `<button>` cru em arquivo que já importa `Button` |
 
 Use `overrides` para liberar cores no arquivo de tokens.
 
-**Coerência interna e catraca.** `blockArbitraryValues` e `requireUiPrimitives` medem a consistência do app consigo mesmo, não entre apps. Como o `review` só avalia linhas adicionadas, o legado não reprova, mas código novo também não pode piorar. O kit fica isento automaticamente: pastas `ui/`, `primitives/` e `design-system/` e arquivos de primitiva (`Modal.tsx`, `Drawer/index.tsx`, `Sheet.tsx`, `Button.tsx`…). Nomes compostos como `UserModal.tsx` continuam sendo checados. Para um kit em outra pasta, use `"overrides": [{ "paths": ["src/kit/**"], "rules": { "ux": { "requireUiPrimitives": false } } }]`.
+**Coerência interna e catraca.** `blockArbitraryValues` e `requireUiPrimitives` medem a consistência do app consigo mesmo, não entre apps. Como o `review` só avalia linhas adicionadas, o legado não reprova, mas código novo também não pode piorar. O kit fica isento automaticamente: pastas `components/ui/`, `src/ui/`, `lib/ui/`, `packages/ui/`, `shared/ui/`, `primitives/` e `design-system/` e arquivos de primitiva (`Modal.tsx`, `Drawer/index.tsx`, `Sheet.tsx`, `Button.tsx`…). Nomes compostos como `UserModal.tsx` continuam sendo checados. Para um kit em outra pasta, use `"overrides": [{ "paths": ["src/kit/**"], "rules": { "ux": { "requireUiPrimitives": false } } }]`.
 
 ### 2. Auditoria renderizada (`ux-audit`)
 
