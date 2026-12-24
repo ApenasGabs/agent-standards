@@ -5,6 +5,20 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [1.2.0](https://github.com/ApenasGabs/agent-standards/compare/v1.1.0...v1.2.0) (2026-12-24)
+
+### ✨ Features
+
+* **review:** regras de coerência interna ux-no-arbitrary-values e ux-reuse-ui-primitives (Refs [#37](https://github.com/ApenasGabs/agent-standards/issues/37)) ([314a700](https://github.com/ApenasGabs/agent-standards/commit/314a70022385f15abf2e9dc921e43e974cbee45e))
+
+### 🐛 Bug Fixes
+
+* **review:** corrigir apontamentos da revisão nas regras de coerência (Sass, imports sem ;, zero, tokens Sass/Less, inline, markup, kit ui/) (Refs [#37](https://github.com/ApenasGabs/agent-standards/issues/37)) ([c9b25f2](https://github.com/ApenasGabs/agent-standards/commit/c9b25f2f7cafcf2605ae245835795e2f7bd4ae91))
+
+### 📚 Documentation
+
+* **ux-reviewer:** adicionar Bloco H de coerência interna e trocar Penpot por FigCraft Hub (Refs [#37](https://github.com/ApenasGabs/agent-standards/issues/37)) ([7ab4856](https://github.com/ApenasGabs/agent-standards/commit/7ab485648a210d170d882a5414a531506347f82c))
+
 ## [1.1.0](https://github.com/ApenasGabs/agent-standards/compare/v1.0.0...v1.1.0) (2026-12-20)
 
 ### ✨ Features
