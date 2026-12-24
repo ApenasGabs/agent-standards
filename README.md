@@ -196,6 +196,10 @@ Bad UI rarely shows up in a code diff — it shows up on screen. The UX Axis com
 - `blockSlopPatterns` (🟡): catches generic AI aesthetics (purple/pink gradients, decorative `backdrop-blur`, `shadow-2xl`, `border-l-4`, `bg-clip-text`).
 - `blockEmojiInUi` (🟡): flags emojis in JSX controls and accessibility attributes.
 - `requireAccessibleIconButton` (🟡): requires `aria-label`, `title`, or `sr-only` on icon-only buttons.
+- `blockArbitraryValues` (🟡): flags off-scale spacing, radius, and typography: arbitrary Tailwind (`p-[13px]`, `text-[11px]`, `rounded-[10px]`), raw CSS (`padding: 13px`), and `style={{ padding: 16 }}`. `env()`, `var()`, `theme()`, `0`, and token definitions pass.
+- `requireUiPrimitives` (🟡): flags UI primitives rebuilt outside the app's kit: hand-made `fixed inset-0` overlays, custom `<dialog>`, and raw `<button>` in files that already import `Button`. Kit files are exempt (`ui/`, `primitives/`, `design-system/`, and primitive files such as `Modal.tsx` or `Drawer/index.tsx`); use `overrides` for a kit elsewhere.
+
+These two rules measure an app's coherence with itself, not across apps. Since `review` only evaluates added lines, they act as a ratchet: legacy code doesn't fail, but new code can't make it worse.
 
 ### 2. Rendered Audit (`ux-audit`)
 Renders every `route × theme × viewport` (`375×812`, `768×1024`, `1440×900` by default) and checks:

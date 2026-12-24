@@ -223,6 +223,72 @@ const findIconOnlyButtons = ({ file, raw, masked }) => {
     });
 };
 
+// ── Coerência interna: escala de tokens e primitivas do kit ──────────────
+
+// `env()`/`var()`/`theme()` vêm do sistema (safe-area, tokens); cor já é coberta por ux-no-hardcoded-colors.
+const FROM_SYSTEM = /env\(|var\(|theme\(|#|rgba?\(|hsla?\(|oklch\(|%/;
+const TW_ARBITRARY_SCALE =
+  /(?<![\w-])-?(?:p[xytrblse]?|m[xytrblse]?|gap(?:-[xy])?|space-[xy]|rounded(?:-(?:[trblse]|tl|tr|bl|br|ss|se|es|ee))?|text|leading|tracking)-\[([^\]\s]+)\]/g;
+const CSS_SCALE_DECL =
+  /(?<![\w-])(?:padding|margin|gap|row-gap|column-gap|border(?:-(?:top|bottom)-(?:left|right))?-radius|font-size|line-height|letter-spacing)(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?\s*:\s*([^;{}]+)/g;
+const INLINE_SCALE =
+  /\b(?:padding|margin|gap|rowGap|columnGap|borderRadius|fontSize|lineHeight|letterSpacing)(?:Top|Right|Bottom|Left|Inline|Block)?\s*:\s*(?:["'`]\s*-?\d*\.?[1-9]|-?[1-9]|-?0?\.\d)/g;
+const NON_ZERO_LENGTH = /(?<![\w.-])-?(?:\d*\.)?\d*[1-9]\d*(?:px|rem|em|pt)\b/;
+
+const findInlineStyleRanges = (view) =>
+  [...view.matchAll(/\bstyle\s*=\s*\{\{/g)].map((m) => {
+    const end = view.indexOf('}}', m.index);
+    return { start: m.index, end: end === -1 ? view.length : end + 2 };
+  });
+
+/** Espaçamento, raio e tipografia fora da escala: cada valor solto é um degrau que não existe no sistema. */
+const findArbitraryValues = (ctx) => {
+  const view = styleView(ctx);
+  const tailwind = [...view.matchAll(TW_ARBITRARY_SCALE)]
+    .filter((m) => /\d/.test(m[1]) && !FROM_SYSTEM.test(m[1]))
+    .map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  if (STYLE_FILE.test(ctx.file)) {
+    const css = [...view.matchAll(CSS_SCALE_DECL)]
+      .filter((m) => NON_ZERO_LENGTH.test(m[1]) && !FROM_SYSTEM.test(m[1]))
+      .map((m) => ({ start: m.index, end: m.index + m[0].length }));
+    return [...tailwind, ...css];
+  }
+  const inline = findInlineStyleRanges(view).flatMap(({ start, end }) =>
+    matches(view.slice(start, end), INLINE_SCALE).map((m) => ({ start: start + m.start, end: start + m.end }))
+  );
+  return [...tailwind, ...inline];
+};
+
+const PRIMITIVE_NAMES = 'Modal|Dialog|Drawer|Sheet|BottomSheet|Overlay|Backdrop|Popover|Button|IconButton|Toast';
+const UI_KIT_DIR = /(?:^|\/)(?:ui|primitives|design-system)\//;
+const PRIMITIVE_FILE = new RegExp(`(?:^|/)(?:(?:${PRIMITIVE_NAMES})\\.|(?:${PRIMITIVE_NAMES})/index\\.)(?:[jt]sx|vue|svelte|astro)$`);
+
+/** Arquivos que *são* o kit: lá dentro a primitiva é implementada, não reimplementada. */
+export const isUiKitFile = (file) => UI_KIT_DIR.test(file) || PRIMITIVE_FILE.test(file);
+
+const IMPORTS_BUTTON = /\bimport\b[^;]*?[{,\s]Button[\s,}][^;]*?\bfrom\b/;
+
+/** Overlay, `<dialog>` ou `<button>` montados à mão em vez de usar a primitiva do próprio app. */
+const findAdHocPrimitives = (ctx) => {
+  const view = styleView(ctx);
+  const tags = CODE_FILE.test(ctx.file) ? ctx.masked : maskComments(ctx.raw);
+  const overlays = matches(view, /(?<![\w-])fixed\b[^"'`\n]*?(?<![\w-])inset-0\b|(?<![\w-])inset-0\b[^"'`\n]*?(?<![\w-])fixed\b/g).map((m) => ({
+    ...m,
+    description: 'Overlay/modal feito à mão (`fixed inset-0`): use o Modal/Sheet/Drawer do app para manter backdrop, foco, animação e fechamento iguais.',
+  }));
+  const dialogs = matches(tags, /<dialog(?=[\s/>])/g).map((m) => ({
+    ...m,
+    description: '`<dialog>` próprio fora do kit: use o componente Modal do app.',
+  }));
+  const buttons = IMPORTS_BUTTON.test(tags)
+    ? matches(tags, /<button(?=[\s/>])/g).map((m) => ({
+        ...m,
+        description: '`<button>` cru num arquivo que já importa `Button`: use o componente para manter variantes, tamanhos e estados.',
+      }))
+    : [];
+  return [...overlays, ...dialogs, ...buttons];
+};
+
 const UX_RULES = [
   {
     id: 'ux-no-important',
@@ -269,6 +335,24 @@ const UX_RULES = [
     applies: (f) => (JSX_FILE.test(f) || MARKUP_FILE.test(f)) && !isTestFile(f),
     find: findIconOnlyButtons,
     description: 'Botão só com ícone e sem `aria-label`/`title`: sem nome acessível.',
+  },
+  {
+    id: 'ux-no-arbitrary-values',
+    key: 'ux.blockArbitraryValues',
+    enabled: true,
+    severity: 'medium',
+    applies: (f) => isUiFile(f),
+    find: findArbitraryValues,
+    description: 'Espaçamento, raio ou tipografia fora da escala (`p-[13px]`, `text-[11px]`, `padding: 13px`): use o degrau da escala ou crie o token que falta.',
+  },
+  {
+    id: 'ux-reuse-ui-primitives',
+    key: 'ux.requireUiPrimitives',
+    enabled: true,
+    severity: 'medium',
+    applies: (f) => (JSX_FILE.test(f) || MARKUP_FILE.test(f)) && !isTestFile(f) && !isUiKitFile(f),
+    find: findAdHocPrimitives,
+    description: 'Primitiva de UI reimplementada fora do kit do app.',
   },
 ].map((r) => ({ ...r, axis: 'UX' }));
 
