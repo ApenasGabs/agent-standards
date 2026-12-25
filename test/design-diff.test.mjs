@@ -83,10 +83,17 @@ test('re-skin legítimo: fills, texto, fundo, variable de cor e style paint muda
   assert.equal(cta.path, 'Home › Screen › CTA');
 });
 
-test('trocar a ligação de cor para outra variable é cor e passa', () => {
-  const res = diffDesign(baseDoc(), mutate((d) => { d.nodes[4].bound = { fill: 'V:9' }; }));
-  assert.equal(res.status, 'APPROVED');
+test('ligar a cor de um nó a uma variable de cor existente é cor e passa', () => {
+  const res = diffDesign(baseDoc(), mutate((d) => { d.nodes[2].bound = { fill: 'V:1' }; }));
+  assert.equal(res.status, 'APPROVED', JSON.stringify(res.findings));
   assert.equal(res.colorChanges[0].property, 'bound');
+});
+
+test('ligação de cor para variable não-cor ou inexistente reprova', () => {
+  for (const target of ['V:2', 'V:9', { id: 'V:2' }]) {
+    const res = diffDesign(baseDoc(), mutate((d) => { d.nodes[4].bound = { stroke: target }; }));
+    assert.deepEqual(rules(res), ['design-binding'], JSON.stringify(target));
+  }
 });
 
 const blocked = [
@@ -175,6 +182,17 @@ const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; };
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
 const u64 = (n) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b; };
 
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (buf) => {
+  let c = 0xffffffff;
+  for (const byte of buf) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+
 const buildZip = (files, { deflate = true, zip64 = false } = {}) => {
   const locals = [];
   const centrals = [];
@@ -185,10 +203,11 @@ const buildZip = (files, { deflate = true, zip64 = false } = {}) => {
     const nameBuf = Buffer.from(name);
     const method = deflate ? 8 : 0;
     const size32 = (n) => (zip64 ? 0xffffffff : n);
-    const local = Buffer.concat([u32(0x04034b50), u16(45), u16(0), u16(method), u32(0), u32(0), u32(size32(data.length)), u32(size32(raw.length)), u16(nameBuf.length), u16(0), nameBuf, data]);
+    const crc = crc32(raw);
+    const local = Buffer.concat([u32(0x04034b50), u16(45), u16(0), u16(method), u32(0), u32(crc), u32(size32(data.length)), u32(size32(raw.length)), u16(nameBuf.length), u16(0), nameBuf, data]);
     const extra = zip64 ? Buffer.concat([u16(0x0001), u16(24), u64(raw.length), u64(data.length), u64(offset)]) : Buffer.alloc(0);
     centrals.push(Buffer.concat([
-      u32(0x02014b50), u16(45), u16(45), u16(0), u16(method), u32(0), u32(0),
+      u32(0x02014b50), u16(45), u16(45), u16(0), u16(method), u32(0), u32(crc),
       u32(size32(data.length)), u32(size32(raw.length)), u16(nameBuf.length), u16(extra.length), u16(0), u16(0), u16(0), u32(0),
       u32(zip64 ? 0xffffffff : offset), nameBuf, extra,
     ]));
@@ -256,6 +275,133 @@ test('CLI design-diff: 0 para re-skin, 1 para mudança de layout, 2 para entrada
     assert.equal(runCli(['--base', 'base.figcraft'], dir).code, 2);
     assert.equal(runCli(['--base', 'base.figcraft', '--head', 'nao-existe.figcraft'], dir).code, 2);
     assert.equal(runCli(['--base', 'base.figcraft', '--head', 'azul.json', '--mode', 'redesign'], dir).code, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// --- regressões da revisão independente do PR #41 ---
+
+const paintBypasses = [
+  ['paint de vídeo', [{ type: 'video', video: 'abc' }]],
+  ['paint de padrão', [{ type: 'pattern', source: 99 }]],
+  ['solid com imagem embutida', [{ type: 'solid', color: { r: 0, g: 0, b: 0, a: 1 }, image: 'deadbeef' }]],
+  ['imagem sem type', [{ image: 'deadbeef', scale_mode: 'fill' }]],
+  ['fills que não é lista', 'image:deadbeef'],
+];
+
+for (const [label, fills] of paintBypasses) {
+  test(`F1 fail-closed: ${label} não passa como cor`, () => {
+    const res = diffDesign(baseDoc(), mutate((d) => { d.nodes[4].fills = fills; }));
+    assert.equal(res.status, 'NEEDS_CHANGES', label);
+  });
+}
+
+test('F1: o mesmo bypass em style.fills e em paints de style também reprova', () => {
+  assert.equal(diffDesign(baseDoc(), mutate((d) => { d.nodes[3].style.fills = [{ type: 'video', video: 'x' }]; })).status, 'NEEDS_CHANGES');
+  assert.equal(diffDesign(baseDoc(), mutate((d) => { d.styles[0].paints = [{ type: 'pattern', source: 1 }]; })).status, 'NEEDS_CHANGES');
+});
+
+test('F1: gradiente no formato gravado pelo FigCraft continua sendo cor', () => {
+  // Formato real de um .figcraft salvo com node.set fills [{type: linearGradient, ...}].
+  const gradient = [{
+    type: 'gradient',
+    kind: 'linear',
+    stops: [{ position: 0, color: { r: 1, g: 0, b: 0, a: 1 } }, { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }],
+    from: [0.5, 0],
+    to: [0.5, 1],
+    width: [-0.5, 0],
+    opacity: 1,
+    visible: true,
+    blend: 'normal',
+  }];
+  const res = diffDesign(baseDoc(), mutate((d) => { d.nodes[4].fills = gradient; }));
+  assert.equal(res.status, 'APPROVED', JSON.stringify(res.findings));
+  assert.equal(res.colorChanges[0].after, 'linear gradient');
+});
+
+test('F1: tipo de paint fora do FigCraft (ex.: "linear" sem "gradient") reprova por fail-closed', () => {
+  const res = diffDesign(baseDoc(), mutate((d) => { d.nodes[4].fills = [{ type: 'linear', stops: [], transform: [1, 0, 0, 1, 0, 0] }]; }));
+  assert.deepEqual(rules(res), ['design-property']);
+});
+
+test('F2: forma malformada vira DesignInputError (nunca crash nem aprovação)', () => {
+  const bad = (fn) => Buffer.from(JSON.stringify(mutate(fn)));
+  for (const [label, fn] of [
+    ['nó nulo', (d) => { d.nodes[9] = null; }],
+    ['nó numérico', (d) => { d.nodes[5] = 6; }],
+    ['style nulo', (d) => { d.styles = [null]; }],
+    ['styles como objeto', (d) => { d.styles = { a: 1 }; }],
+    ['variables nulo', (d) => { d.variables = null; }],
+    ['variable sem id', (d) => { d.variables.variables = [{ name: 'x' }]; }],
+    ['imageIndex não-lista', (d) => { d.imageIndex = {}; }],
+  ]) {
+    assert.throws(() => parseDesignDocument(bad(fn)), (e) => e instanceof DesignInputError && /fora do formato/.test(e.message), label);
+  }
+});
+
+test('F2: zip com deflate corrompido ou extra zip64 truncado vira DesignInputError', () => {
+  const zip = buildZip({ 'document.json': docJson });
+  const corrupt = Buffer.from(zip);
+  for (let i = 60; i < 90; i += 1) corrupt[i] = 0xff;
+  assert.throws(() => parseDesignDocument(corrupt), (e) => e instanceof DesignInputError);
+
+  const z64 = buildZip({ 'document.json': docJson }, { zip64: true });
+  const cut = Buffer.from(z64);
+  const at = cut.indexOf(Buffer.from([0x01, 0x00, 24, 0x00]));
+  cut.writeUInt16LE(8, at + 2);
+  assert.throws(() => parseDesignDocument(cut), (e) => e instanceof DesignInputError);
+});
+
+test('F3: campos extras em variables e ids duplicados reprovam', () => {
+  assert.equal(diffDesign(baseDoc(), mutate((d) => { d.variables.extra = { x: 1 }; })).status, 'NEEDS_CHANGES');
+  assert.deepEqual(rules(diffDesign(baseDoc(), mutate((d) => { d.styles.unshift({ id: 'S:1', name: 'Brand', type: 'text', font_size: 99 }); }))).includes('design-styles'), true);
+  assert.deepEqual(
+    rules(diffDesign(baseDoc(), mutate((d) => { d.variables.variables.push({ ...d.variables.variables[1], resolvedType: 'float' }); }))).includes('design-variables'),
+    true,
+  );
+});
+
+test('F5: sem falsos bloqueios para style novo só com cor, opacidade de imagem e descrição de variable', () => {
+  const res = diffDesign(baseDoc(), mutate((d) => {
+    d.nodes[4].style = { fills: solid(1, 1, 1) };
+    d.nodes[5].fills = [{ ...d.nodes[5].fills[0], opacity: 0.5 }];
+    d.variables.variables[0].description = 'cor da marca';
+  }));
+  assert.equal(res.status, 'APPROVED', JSON.stringify(res.findings));
+});
+
+test('F6: bytes de imagem trocados no zip reprovam mesmo com document.json igual', () => {
+  const base = parseDesignDocument(buildZip({ 'document.json': docJson, 'images/img-avatar': 'PNG-ORIGINAL' }));
+  const same = parseDesignDocument(buildZip({ 'document.json': docJson, 'images/img-avatar': 'PNG-ORIGINAL' }));
+  const swapped = parseDesignDocument(buildZip({ 'document.json': docJson, 'images/img-avatar': 'PNG-TROCADO!' }));
+  assert.equal(diffDesign(base, same).status, 'APPROVED');
+  assert.equal(diffDesign(base, same).stats.assetsChecked, true);
+  const res = diffDesign(base, swapped);
+  assert.equal(res.status, 'NEEDS_CHANGES');
+  assert.equal(res.findings[0].message, 'bytes da imagem alterados');
+  assert.equal(diffDesign(baseDoc(), baseDoc()).stats.assetsChecked, false, 'JSON puro não tem bytes de imagem para comparar');
+});
+
+test('F7: crases e \\r não quebram o Markdown do relatório', () => {
+  const head = mutate((d) => { d.nodes[3].characters = 'a`b\r\nc'; });
+  const md = renderDesignDiffReport(diffDesign(baseDoc(), head), { base: 'dir`x/base.figcraft', head: 'h.json' });
+  assert.match(md, /\*\*Base:\*\* `dir'x\/base\.figcraft`/);
+  assert.doesNotMatch(md, /\r/);
+  assert.match(md, /a'b c/);
+});
+
+test('F2/F4 CLI: entrada malformada e relatório sem destino saem com 2', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'design-diff-'));
+  try {
+    writeFileSync(join(dir, 'base.json'), docJson);
+    writeFileSync(join(dir, 'nulo.json'), JSON.stringify(mutate((d) => { d.variables = null; })));
+    const malformed = runCli(['--base', 'base.json', '--head', 'nulo.json'], dir);
+    assert.equal(malformed.code, 2, malformed.out);
+    assert.doesNotMatch(malformed.out, /Erro inesperado/);
+    const unwritable = runCli(['--base', 'base.json', '--head', 'base.json', '--output', join(dir, 'nao', 'existe', 'r.md')], dir);
+    assert.equal(unwritable.code, 2, unwritable.out);
+    assert.match(unwritable.out, /não foi possível gravar o relatório/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

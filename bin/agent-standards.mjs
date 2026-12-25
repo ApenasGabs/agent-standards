@@ -275,21 +275,34 @@ const main = async () => {
       process.exitCode = 2;
       return;
     }
-    try {
-      const res = diffDesign(loadDesignDocument(values.base), loadDesignDocument(values.head), { mode });
-      const reportPath = resolve(cwd, values.output ?? 'DESIGN_DIFF_REPORT.md');
-      writeFileSync(reportPath, renderDesignDiffReport(res, { base: values.base, head: values.head }));
-      if (values.json) console.log(JSON.stringify({ ...res, reportPath }, null, 2));
-      else {
-        console.log(`🏁 Resultado: ${statusLabel(res.status)} · 🔴 ${res.stats.blocking} bloqueio(s) · 🟡 ${res.stats.warnings} aviso(s) · 🎨 ${res.stats.colorChanges} mudança(s) de cor`);
-        console.log(`📄 Relatório: ${reportPath}`);
-      }
-      if (res.status === 'NEEDS_CHANGES') process.exitCode = 1;
-    } catch (err) {
-      if (!(err instanceof DesignInputError)) throw err;
-      console.error(`❌ ${err.message}`);
+    // Qualquer falha ao ler as entradas ou gravar o relatório é erro de entrada (2), nunca "reprovado" (1).
+    const inputError = (err) => {
+      console.error(`❌ ${err instanceof DesignInputError ? err.message : `entrada inválida: ${err.message}`}`);
       process.exitCode = 2;
+    };
+    let base;
+    let head;
+    try {
+      base = loadDesignDocument(values.base);
+      head = loadDesignDocument(values.head);
+    } catch (err) {
+      inputError(err);
+      return;
     }
+    const res = diffDesign(base, head, { mode });
+    const reportPath = resolve(cwd, values.output ?? 'DESIGN_DIFF_REPORT.md');
+    try {
+      writeFileSync(reportPath, renderDesignDiffReport(res, { base: values.base, head: values.head }));
+    } catch (err) {
+      inputError(new Error(`não foi possível gravar o relatório em ${reportPath} (${err.message})`));
+      return;
+    }
+    if (values.json) console.log(JSON.stringify({ ...res, reportPath }, null, 2));
+    else {
+      console.log(`🏁 Resultado: ${statusLabel(res.status)} · 🔴 ${res.stats.blocking} bloqueio(s) · 🟡 ${res.stats.warnings} aviso(s) · 🎨 ${res.stats.colorChanges} mudança(s) de cor`);
+      console.log(`📄 Relatório: ${reportPath}`);
+    }
+    if (res.status === 'NEEDS_CHANGES') process.exitCode = 1;
     return;
   }
 

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { DESIGN_ASSETS } from './figcraft.mjs';
 
 export const DESIGN_MODES = ['reskin'];
 
@@ -39,13 +40,22 @@ const hex = (c) => {
   return `#${to(c.r)}${to(c.g)}${to(c.b)}${alpha}`;
 };
 
-const isImagePaint = (paint) => typeof paint?.type === 'string' && paint.type.toLowerCase().includes('image');
+// Allowlist (fail-closed): só paints sólidos/gradientes com chaves conhecidas contam como cor.
+// Gradiente no FigCraft: { type: 'gradient', kind: 'linear'|'radial'|…, stops, from, to, width }.
+const COLOR_PAINT_KEYS = new Set(['type', 'kind', 'color', 'opacity', 'visible', 'blend', 'stops', 'from', 'to', 'width', 'transform']);
+// Num paint que não é de cor, só a forma de compor pode mudar; o conteúdo (imagem, recorte, filtros) não.
+const PAINT_COMPOSITING_KEYS = ['opacity', 'visible', 'blend'];
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isColorPaint = (paint) =>
+  isPlainObject(paint) && typeof paint.type === 'string' && (paint.type === 'solid' || paint.type.toLowerCase().includes('gradient')) && Object.keys(paint).every((k) => COLOR_PAINT_KEYS.has(k));
+const isImagePaint = (paint) => isPlainObject(paint) && (String(paint.type ?? '').toLowerCase().includes('image') || 'image' in paint || 'hash' in paint);
 
 const describePaints = (paints) => {
   if (!Array.isArray(paints) || paints.length === 0) return '—';
   return paints
-    .filter((p) => !isImagePaint(p))
-    .map((p) => (p.color ? hex(p.color) : p.type ?? '?'))
+    .filter(isColorPaint)
+    .map((p) => (p.color ? hex(p.color) : [p.kind, p.type].filter(Boolean).join(' ')))
     .join(' + ') || '—';
 };
 
@@ -88,17 +98,31 @@ const createCollector = () => {
   };
 };
 
+const nonColorPaints = (list) =>
+  (list ?? []).filter((p) => !isColorPaint(p)).map((p) => (isPlainObject(p) ? PAINT_COMPOSITING_KEYS.reduce(omit, p) : p));
+
 const comparePaints = (out, ref, key, before, after) => {
-  const images = (list) => (Array.isArray(list) ? list.filter(isImagePaint) : []);
-  if (!isDeepStrictEqual(images(before), images(after))) {
-    out.block('design-image', { ...ref, property: key, message: `paint de imagem alterado em "${key}"` });
+  if (isDeepStrictEqual(before, after)) return;
+  const isPaintList = (v) => v === undefined || v === null || Array.isArray(v);
+  if (!isPaintList(before) || !isPaintList(after)) {
+    out.block('design-property', { ...ref, property: key, message: `"${key}" não é uma lista de paints` });
+    return;
   }
-  if (!isDeepStrictEqual(before, after)) {
-    out.color({ ...ref, property: key, before: describePaints(before), after: describePaints(after) });
+  const x = nonColorPaints(before);
+  const y = nonColorPaints(after);
+  if (!isDeepStrictEqual(x, y)) {
+    const image = [...x, ...y].some(isImagePaint);
+    out.block(image ? 'design-image' : 'design-property', {
+      ...ref,
+      property: key,
+      message: image ? `paint de imagem alterado, adicionado ou removido em "${key}"` : `paint não reconhecido como cor em "${key}" (tipos aceitos: solid e gradientes)`,
+    });
+    return;
   }
+  out.color({ ...ref, property: key, before: describePaints(before), after: describePaints(after) });
 };
 
-const compareNode = (out, base, head, id) => {
+const compareNode = (out, base, head, id, varTypes) => {
   const a = base.nodes[id];
   const b = head.nodes[id];
   const ref = { nodeId: id, name: b.name ?? a.name, path: nodePath(head, id) };
@@ -115,10 +139,19 @@ const compareNode = (out, base, head, id) => {
       const before = splitBindings(a[key]);
       const after = splitBindings(b[key]);
       if (!isDeepStrictEqual(before.other, after.other)) out.block('design-binding', msg(': ligação com variable fora de cor'));
-      if (!isDeepStrictEqual(before.color, after.color)) out.color({ ...ref, property: 'bound', before: JSON.stringify(before.color), after: JSON.stringify(after.color) });
+      if (!isDeepStrictEqual(before.color, after.color)) {
+        // Ligação de cor só vale para variable do tipo color que exista no head.
+        const varId = (v) => (typeof v === 'string' ? v : v?.id);
+        const wrong = Object.entries(after.color).filter(([k, v]) => !isDeepStrictEqual(before.color[k], v) && varTypes.get(varId(v)) !== 'color');
+        if (wrong.length > 0) out.block('design-binding', msg(`: ${wrong.map(([k]) => k).join(', ')} ligado a variable inexistente ou que não é cor`));
+        else out.color({ ...ref, property: 'bound', before: JSON.stringify(before.color), after: JSON.stringify(after.color) });
+      }
     } else if (key === 'style') {
-      if (!isDeepStrictEqual(omit(a[key], 'fills'), omit(b[key], 'fills'))) out.block('design-typography', msg(': fonte, tamanho, peso ou espaçamento'));
-      if (!isDeepStrictEqual(a[key]?.fills, b[key]?.fills)) comparePaints(out, ref, 'style.fills', a[key]?.fills, b[key]?.fills);
+      // Style ausente equivale a vazio: acrescentar só a cor do texto não é mudança de tipografia.
+      const sa = a[key] ?? {};
+      const sb = b[key] ?? {};
+      if (!isDeepStrictEqual(omit(sa, 'fills'), omit(sb, 'fills'))) out.block('design-typography', msg(': fonte, tamanho, peso ou espaçamento'));
+      if (!isDeepStrictEqual(sa.fills ?? null, sb.fills ?? null)) comparePaints(out, ref, 'style.fills', sa.fills, sb.fills);
     } else if (key === 'name') out.warn('design-node-renamed', { ...ref, property: key, message: `"${a.name}" → "${b.name}"` });
     else if (key === 'characters') out.block('design-text', { ...ref, property: key, message: `"${a[key] ?? ''}" → "${b[key] ?? ''}"` });
     else if (STRUCTURE_KEYS.has(key)) out.block('design-structure', msg());
@@ -128,12 +161,24 @@ const compareNode = (out, base, head, id) => {
   }
 };
 
-const byId = (list) => new Map((Array.isArray(list) ? list : []).map((item) => [item.id, item]));
+const byId = (list) => new Map((list ?? []).map((item) => [item.id, item]));
+
+// Ids repetidos fariam o Map engolir um item; trata como mudança estrutural.
+const blockDuplicates = (out, ruleId, list, where) => {
+  const seen = new Set();
+  for (const item of list ?? []) {
+    if (seen.has(item.id)) out.block(ruleId, { property: where, message: `id duplicado "${item.id}" em ${where}` });
+    seen.add(item.id);
+  }
+};
 
 const compareVariables = (out, a = {}, b = {}) => {
   if (!isDeepStrictEqual(a.collections ?? [], b.collections ?? [])) {
     out.block('design-variables', { property: 'variables.collections', message: 'collections ou modos de variables alterados' });
   }
+  const extras = (v) => omit(omit(v, 'collections'), 'variables');
+  if (!isDeepStrictEqual(extras(a), extras(b))) out.block('design-variables', { property: 'variables', message: 'campos extras do bloco de variables alterados' });
+  blockDuplicates(out, 'design-variables', b.variables, 'variables.variables');
   const before = byId(a.variables);
   const after = byId(b.variables);
   for (const id of new Set([...before.keys(), ...after.keys()])) {
@@ -145,7 +190,7 @@ const compareVariables = (out, a = {}, b = {}) => {
       continue;
     }
     if (x.name !== y.name) out.warn('design-variable-renamed', { ...ref, message: `"${x.name}" → "${y.name}"` });
-    const rest = (v) => ({ ...omit(omit(v, 'values'), 'name') });
+    const rest = (v) => ['values', 'name', 'description'].reduce(omit, v);
     if (!isDeepStrictEqual(rest(x), rest(y))) {
       out.block('design-variables', { ...ref, message: 'tipo, collection ou metadados da variable alterados' });
       continue;
@@ -164,6 +209,7 @@ const compareVariables = (out, a = {}, b = {}) => {
 };
 
 const compareStyles = (out, a, b) => {
+  blockDuplicates(out, 'design-styles', b, 'styles');
   const before = byId(a);
   const after = byId(b);
   for (const id of new Set([...before.keys(), ...after.keys()])) {
@@ -197,13 +243,14 @@ export const diffDesign = (base, head, { mode = 'reskin' } = {}) => {
     out.block('design-pages', { property: 'pages', message: `páginas ${JSON.stringify(base.pages)} → ${JSON.stringify(head.pages)}` });
   }
 
+  const varTypes = new Map((head.variables?.variables ?? []).map((v) => [v.id, v.resolvedType]));
   const baseIds = Object.keys(base.nodes);
   const headIds = Object.keys(head.nodes);
   const headSet = new Set(headIds);
   const baseSet = new Set(baseIds);
   for (const id of baseIds) {
     if (!headSet.has(id)) out.block('design-node-removed', { nodeId: id, name: base.nodes[id].name, path: nodePath(base, id), message: `${base.nodes[id].type ?? 'nó'} removido` });
-    else compareNode(out, base, head, id);
+    else compareNode(out, base, head, id, varTypes);
   }
   for (const id of headIds) {
     if (!baseSet.has(id)) out.block('design-node-added', { nodeId: id, name: head.nodes[id].name, path: nodePath(head, id), message: `${head.nodes[id].type ?? 'nó'} adicionado` });
@@ -214,6 +261,14 @@ export const diffDesign = (base, head, { mode = 'reskin' } = {}) => {
   if (!isDeepStrictEqual(base.fonts ?? [], head.fonts ?? [])) out.block('design-typography', { property: 'fonts', message: 'lista de fontes do documento alterada' });
   if (!isDeepStrictEqual(base.vectors ?? [], head.vectors ?? [])) out.block('design-vector', { property: 'vectors', message: 'geometria de vetores alterada' });
   if (!isDeepStrictEqual(imageHashes(base), imageHashes(head))) out.block('design-image', { property: 'imageIndex', message: 'conjunto de imagens do documento alterado' });
+  const assetsChecked = Boolean(base[DESIGN_ASSETS] && head[DESIGN_ASSETS]);
+  if (assetsChecked) {
+    const x = base[DESIGN_ASSETS].images;
+    const y = head[DESIGN_ASSETS].images;
+    for (const name of new Set([...x.keys(), ...y.keys()])) {
+      if (x.get(name) !== y.get(name)) out.block('design-image', { property: name, message: x.has(name) && y.has(name) ? 'bytes da imagem alterados' : `arquivo de imagem ${x.has(name) ? 'removido' : 'adicionado'} no zip` });
+    }
+  }
 
   for (const key of new Set([...Object.keys(base), ...Object.keys(head)])) {
     if (IGNORED_TOP_KEYS.has(key) || HANDLED_TOP_KEYS.has(key) || isDeepStrictEqual(base[key], head[key])) continue;
@@ -233,6 +288,8 @@ export const diffDesign = (base, head, { mode = 'reskin' } = {}) => {
       blocking,
       warnings: out.findings.length - blocking,
       colorChanges: out.colorChanges.length,
+      // Bytes de imagem só são comparados quando base e head são .figcraft (zip).
+      assetsChecked,
       // Mais da metade da árvore sumiu: típico de tela refeita do zero ou print colado no arquivo.
       rebuilt: baseIds.length > 0 && removed / baseIds.length > 0.5,
     },
