@@ -333,7 +333,7 @@ npx @apenasgabs/agent-standards design-diff --base v1.figcraft --head v1-azul.fi
 
 No `--mode reskin` (padrão), só cor pode mudar:
 
-- ✅ **Permitido:** paints sólidos e gradientes em fills/strokes (cor, stops, opacidade, sólido ↔ gradiente), cor de texto, fundo de página, ligação com uma variable `color` existente, valores de variables do tipo `color`, styles de paint e opacidade/visibilidade/blend de paints de imagem.
+- ✅ **Permitido:** paints sólidos e gradientes em fills/strokes (cor, stops, opacidade, sólido ↔ gradiente), cor de texto, fundo de página, ligação com uma variable `color` existente, valores de variables do tipo `color`, styles de paint e opacidade/blend de paints de imagem (ocultar uma imagem com `visible: false` ou `opacity: 0` bloqueia).
 - 🔴 **Bloqueia:** nós ou páginas adicionados/removidos/reordenados, `type`/`parent`/`children`, geometria e layout (`transform`, `width`, `height`, `layout`, `corners`, espessura de borda…), texto (`characters`), tipografia e fontes do documento, imagens (conteúdo do paint, `imageIndex` e, quando as duas entradas são `.figcraft`, os bytes das imagens no zip) e vetores, variables não-cor ou variables/modos novos, ids duplicados, styles que não são paint, qualquer tipo de paint fora de sólido/gradiente e qualquer propriedade não reconhecida (fail-closed). Entrada malformada sai com `2`, nunca com `0`.
 - 🟡 **Aviso:** nós ou variables renomeados.
 

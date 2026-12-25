@@ -234,7 +234,7 @@ npx @apenasgabs/agent-standards design-diff --base v1.figcraft --head v1-blue.fi
 
 In `--mode reskin` (the default), only color may change:
 
-- ✅ **Allowed:** solid and gradient paints in fills/strokes (color, stops, opacity, solid ↔ gradient), text fills, page backgrounds, bindings to an existing `color` variable, values of `color` variables, paint styles, and the opacity/visibility/blend of image paints.
+- ✅ **Allowed:** solid and gradient paints in fills/strokes (color, stops, opacity, solid ↔ gradient), text fills, page backgrounds, bindings to an existing `color` variable, values of `color` variables, paint styles, and the opacity/blend of image paints (hiding an image with `visible: false` or `opacity: 0` blocks).
 - 🔴 **Blocking:** added/removed/reordered nodes or pages, `type`/`parent`/`children`, geometry and layout (`transform`, `width`, `height`, `layout`, `corners`, stroke weight…), text (`characters`), typography and document fonts, images (paint content, `imageIndex` and, when both inputs are `.figcraft`, the image bytes in the zip) and vectors, non-color variables or new variables/modes, duplicate ids, non-paint styles, any paint type outside solid/gradient, and any unrecognized property (fail-closed). Malformed input exits `2`, never `0`.
 - 🟡 **Warning:** renamed nodes or variables.
 

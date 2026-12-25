@@ -53,11 +53,16 @@ const isImagePaint = (paint) => isPlainObject(paint) && (String(paint.type ?? ''
 
 const describePaints = (paints) => {
   if (!Array.isArray(paints) || paints.length === 0) return '—';
-  return paints
-    .filter(isColorPaint)
-    .map((p) => (p.color ? hex(p.color) : [p.kind, p.type].filter(Boolean).join(' ')))
-    .join(' + ') || '—';
+  const describe = (p) => {
+    if (isColorPaint(p)) return p.color ? hex(p.color) : [p.kind, p.type].filter(Boolean).join(' ');
+    const state = [p?.opacity !== undefined && p.opacity !== 1 ? `opacidade ${p.opacity}` : '', p?.visible === false ? 'oculta' : ''].filter(Boolean).join(', ');
+    return `imagem${state ? ` (${state})` : ''}`;
+  };
+  return paints.map(describe).join(' + ');
 };
+
+// Imagem que fica invisível some da tela: num re-skin isso equivale a remover conteúdo.
+const isHiddenImage = (p) => isImagePaint(p) && (p.visible === false || p.opacity === 0);
 
 const describeValue = (value) => (value?.r !== undefined ? hex(value) : value?.value?.r !== undefined ? hex(value.value) : JSON.stringify(value));
 
@@ -117,6 +122,11 @@ const comparePaints = (out, ref, key, before, after) => {
       property: key,
       message: image ? `paint de imagem alterado, adicionado ou removido em "${key}"` : `paint não reconhecido como cor em "${key}" (tipos aceitos: solid e gradientes)`,
     });
+    return;
+  }
+  const hidden = (list) => (list ?? []).filter(isHiddenImage).length;
+  if (hidden(after) > hidden(before)) {
+    out.block('design-image', { ...ref, property: key, message: `imagem ocultada (visible: false ou opacity: 0) em "${key}"` });
     return;
   }
   out.color({ ...ref, property: key, before: describePaints(before), after: describePaints(after) });

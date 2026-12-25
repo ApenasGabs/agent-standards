@@ -406,3 +406,24 @@ test('F2/F4 CLI: entrada malformada e relatório sem destino saem com 2', () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// --- segunda rodada da revisão independente (HEAD 504f899) ---
+
+test('ocultar imagem (visible false ou opacity 0) reprova; opacidade parcial passa e aparece no relatório', () => {
+  for (const change of [{ visible: false }, { opacity: 0 }]) {
+    const res = diffDesign(baseDoc(), mutate((d) => { d.nodes[5].fills = [{ ...d.nodes[5].fills[0], ...change }]; }));
+    assert.deepEqual(rules(res), ['design-image'], JSON.stringify(change));
+    assert.match(res.findings[0].message, /imagem ocultada/);
+  }
+  const partial = diffDesign(baseDoc(), mutate((d) => { d.nodes[5].fills = [{ ...d.nodes[5].fills[0], opacity: 0.5 }]; }));
+  assert.equal(partial.status, 'APPROVED');
+  assert.equal(partial.colorChanges[0].before, 'imagem');
+  assert.equal(partial.colorChanges[0].after, 'imagem (opacidade 0.5)');
+});
+
+test('bound, style e prototype que não são objeto viram DesignInputError', () => {
+  for (const key of ['bound', 'style', 'prototype']) {
+    const doc = mutate((d) => { d.nodes[4][key] = 6; });
+    assert.throws(() => parseDesignDocument(Buffer.from(JSON.stringify(doc))), (e) => e instanceof DesignInputError && new RegExp(`"${key}" do nó "4"`).test(e.message), key);
+  }
+});

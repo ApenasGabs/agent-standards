@@ -122,7 +122,12 @@ const validate = (doc, label) => {
   if (!isObject(doc)) fail('o documento deve ser um objeto');
   if (!isObject(doc.nodes)) fail('"nodes" deve ser um objeto');
   if (!Array.isArray(doc.pages)) fail('"pages" deve ser uma lista');
-  for (const [id, node] of Object.entries(doc.nodes)) if (!isObject(node)) fail(`nó "${id}" deve ser um objeto`);
+  for (const [id, node] of Object.entries(doc.nodes)) {
+    if (!isObject(node)) fail(`nó "${id}" deve ser um objeto`);
+    for (const key of ['bound', 'style', 'prototype']) {
+      if (node[key] !== undefined && node[key] !== null && !isObject(node[key])) fail(`"${key}" do nó "${id}" deve ser um objeto`);
+    }
+  }
   if (doc.styles !== undefined) checkIdList(doc.styles, 'styles', fail);
   if (doc.variables !== undefined) {
     if (!isObject(doc.variables)) fail('"variables" deve ser um objeto');
