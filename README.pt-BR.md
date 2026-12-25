@@ -333,8 +333,8 @@ npx @apenasgabs/agent-standards design-diff --base v1.figcraft --head v1-azul.fi
 
 No `--mode reskin` (padrão), só cor pode mudar:
 
-- ✅ **Permitido:** cores de fills/strokes (inclusive opacidade e sólido ↔ gradiente), cor de texto, fundo de página, ligação de cor com variable, valores de variables do tipo `color` e styles de paint.
-- 🔴 **Bloqueia:** nós ou páginas adicionados/removidos/reordenados, `type`/`parent`/`children`, geometria e layout (`transform`, `width`, `height`, `layout`, `corners`, espessura de borda…), texto (`characters`), tipografia e fontes do documento, imagens e vetores, variables não-cor ou variables/modos novos, styles que não são paint e qualquer propriedade não reconhecida (fail-closed).
+- ✅ **Permitido:** paints sólidos e gradientes em fills/strokes (cor, stops, opacidade, sólido ↔ gradiente), cor de texto, fundo de página, ligação com uma variable `color` existente, valores de variables do tipo `color`, styles de paint e opacidade/visibilidade/blend de paints de imagem.
+- 🔴 **Bloqueia:** nós ou páginas adicionados/removidos/reordenados, `type`/`parent`/`children`, geometria e layout (`transform`, `width`, `height`, `layout`, `corners`, espessura de borda…), texto (`characters`), tipografia e fontes do documento, imagens (conteúdo do paint, `imageIndex` e, quando as duas entradas são `.figcraft`, os bytes das imagens no zip) e vetores, variables não-cor ou variables/modos novos, ids duplicados, styles que não são paint, qualquer tipo de paint fora de sólido/gradiente e qualquer propriedade não reconhecida (fail-closed). Entrada malformada sai com `2`, nunca com `0`.
 - 🟡 **Aviso:** nós ou variables renomeados.
 
 O relatório (`DESIGN_DIFF_REPORT.md`, ou `--output`) agrupa os achados por regra com o caminho do nó, lista cada mudança de cor permitida (antes → depois) e sinaliza quando mais da metade da árvore do base sumiu, sinal típico de tela refeita do zero. Use `--json` para integração. Códigos de saída: `0` só cor mudou, `1` algo além de cor mudou, `2` entrada inválida.

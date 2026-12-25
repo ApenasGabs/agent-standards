@@ -234,8 +234,8 @@ npx @apenasgabs/agent-standards design-diff --base v1.figcraft --head v1-blue.fi
 
 In `--mode reskin` (the default), only color may change:
 
-- ✅ **Allowed:** fill/stroke colors (including opacity and solid ↔ gradient), text fills, page backgrounds, color variable bindings, values of `color` variables, and paint styles.
-- 🔴 **Blocking:** added/removed/reordered nodes or pages, `type`/`parent`/`children`, geometry and layout (`transform`, `width`, `height`, `layout`, `corners`, stroke weight…), text (`characters`), typography and document fonts, images and vectors, non-color variables or new variables/modes, non-paint styles, and any unrecognized property (fail-closed).
+- ✅ **Allowed:** solid and gradient paints in fills/strokes (color, stops, opacity, solid ↔ gradient), text fills, page backgrounds, bindings to an existing `color` variable, values of `color` variables, paint styles, and the opacity/visibility/blend of image paints.
+- 🔴 **Blocking:** added/removed/reordered nodes or pages, `type`/`parent`/`children`, geometry and layout (`transform`, `width`, `height`, `layout`, `corners`, stroke weight…), text (`characters`), typography and document fonts, images (paint content, `imageIndex` and, when both inputs are `.figcraft`, the image bytes in the zip) and vectors, non-color variables or new variables/modes, duplicate ids, non-paint styles, any paint type outside solid/gradient, and any unrecognized property (fail-closed). Malformed input exits `2`, never `0`.
 - 🟡 **Warning:** renamed nodes or variables.
 
 The report (`DESIGN_DIFF_REPORT.md`, or `--output`) groups findings by rule with the node path, lists every allowed color change (before → after) and flags when more than half of the base tree is gone, the typical sign of a screen rebuilt from scratch. Use `--json` for machines. Exit codes: `0` only color changed, `1` something else changed, `2` invalid input.
