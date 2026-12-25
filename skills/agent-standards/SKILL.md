@@ -36,7 +36,12 @@ npx @apenasgabs/agent-standards ux-audit --routes /affected-route
 
 # 6. Generate a GitHub-ready visual product manual alongside the UX audit
 npx @apenasgabs/agent-standards ux-audit --url https://app.example.dev --routes /,/dashboard --guide
+
+# 7. Re-skin gate: prove that a recolored copy of an approved design changed only colors
+npx @apenasgabs/agent-standards design-diff --base approved.figcraft --head recolored.figcraft
 ```
+
+When a task asks to change only colors, palette, or theme of an existing design, deliver the head as a copy of the base file and only report it as done when `design-diff` exits `0` (exit `1` lists every non-color change; exit `2` means invalid input).
 
 ---
 

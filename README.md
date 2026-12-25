@@ -224,6 +224,26 @@ Non-mechanical UX judgment is powered by [`standards/ux/`](./standards/ux/index.
 
 ---
 
+## 🎯 Design Diff — Deterministic Re-skin Gate
+
+Ask an agent to "only change the color palette" of an approved prototype and it often redraws the screen: new typography, moved CTAs, a different viewport, or even a screenshot pasted over the original tree. It then reviews its own output and says it kept "100% of the structure". `design-diff` replaces that self-assessment with a structural comparison of two FigCraft files (`.figcraft` zip or `document.json`), with no LLM and no dependencies:
+
+```bash
+npx @apenasgabs/agent-standards design-diff --base v1.figcraft --head v1-blue.figcraft
+```
+
+In `--mode reskin` (the default), only color may change:
+
+- ✅ **Allowed:** fill/stroke colors (including opacity and solid ↔ gradient), text fills, page backgrounds, color variable bindings, values of `color` variables, and paint styles.
+- 🔴 **Blocking:** added/removed/reordered nodes or pages, `type`/`parent`/`children`, geometry and layout (`transform`, `width`, `height`, `layout`, `corners`, stroke weight…), text (`characters`), typography and document fonts, images and vectors, non-color variables or new variables/modes, non-paint styles, and any unrecognized property (fail-closed).
+- 🟡 **Warning:** renamed nodes or variables.
+
+The report (`DESIGN_DIFF_REPORT.md`, or `--output`) groups findings by rule with the node path, lists every allowed color change (before → after) and flags when more than half of the base tree is gone, the typical sign of a screen rebuilt from scratch. Use `--json` for machines. Exit codes: `0` only color changed, `1` something else changed, `2` invalid input.
+
+> The head must be a **copy of the base file** (node ids are preserved on duplicate). Export both files locally first; the command does not fetch from a FigCraft Hub server.
+
+---
+
 ## 🌐 Global Profiles & CI/CD
 
 Share baseline rules across multiple repositories using global profiles (`profiles/`):
