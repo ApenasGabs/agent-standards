@@ -323,6 +323,26 @@ O que não é mensurável (hierarquia, slop visual, microcopy, estados, fluxo) f
 
 ---
 
+## 🎯 Design Diff — Gate determinístico de re-skin
+
+Peça a um agente para "só trocar a paleta" de um protótipo aprovado e é comum ele redesenhar a tela: tipografia nova, CTA mudado de lugar, outro viewport ou até um print colado no lugar da árvore original. Depois ele revisa o próprio resultado e diz que manteve "100% da estrutura". O `design-diff` troca essa autoavaliação por uma comparação estrutural de dois arquivos FigCraft (`.figcraft` zip ou `document.json`), sem LLM e sem dependências:
+
+```bash
+npx @apenasgabs/agent-standards design-diff --base v1.figcraft --head v1-azul.figcraft
+```
+
+No `--mode reskin` (padrão), só cor pode mudar:
+
+- ✅ **Permitido:** paints sólidos e gradientes em fills/strokes (cor, stops, opacidade, sólido ↔ gradiente), cor de texto, fundo de página, ligação com uma variable `color` existente, valores de variables do tipo `color`, styles de paint e opacidade/blend de paints de imagem (ocultar uma imagem com `visible: false` ou `opacity: 0` bloqueia).
+- 🔴 **Bloqueia:** nós ou páginas adicionados/removidos/reordenados, `type`/`parent`/`children`, geometria e layout (`transform`, `width`, `height`, `layout`, `corners`, espessura de borda…), texto (`characters`), tipografia e fontes do documento, imagens (conteúdo do paint, `imageIndex` e, quando as duas entradas são `.figcraft`, os bytes das imagens no zip) e vetores, variables não-cor ou variables/modos novos, ids duplicados, styles que não são paint, qualquer tipo de paint fora de sólido/gradiente e qualquer propriedade não reconhecida (fail-closed). Entrada malformada sai com `2`, nunca com `0`.
+- 🟡 **Aviso:** nós ou variables renomeados.
+
+O relatório (`DESIGN_DIFF_REPORT.md`, ou `--output`) agrupa os achados por regra com o caminho do nó, lista cada mudança de cor permitida (antes → depois) e sinaliza quando mais da metade da árvore do base sumiu, sinal típico de tela refeita do zero. Use `--json` para integração. Códigos de saída: `0` só cor mudou, `1` algo além de cor mudou, `2` entrada inválida.
+
+> O head precisa ser uma **cópia do arquivo base** (os ids dos nós se mantêm ao duplicar). Exporte os dois arquivos localmente antes; o comando não busca arquivos num servidor FigCraft Hub.
+
+---
+
 ## 🤖 Uso como Skill no Antigravity / skills.sh
 
 Se você utiliza o **Antigravity (AGY)** ou ferramentas compatíveis com o padrão aberto do [skills.sh](https://skills.sh):

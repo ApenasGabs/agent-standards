@@ -9,10 +9,11 @@
  *   agent-standards sync       Recompila AGENTS.md, CLAUDE.md, .cursorrules a partir de agent.config.json
  *   agent-standards review     Executa o Code Review (Spec, Standards, UX e CI)
  *   agent-standards ux-audit   Audita a UI renderizada (rotas × temas × viewports) via navegador remoto
+ *   agent-standards design-diff Gate de re-skin: compara dois .figcraft e só aprova mudanças de cor
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { parseArgs } from 'node:util';
@@ -25,6 +26,9 @@ import { applyProfile, ConfigError, loadProfile, parseConfig } from '../src/revi
 import { runUxAudit, UxAuditError } from '../src/ux/audit.mjs';
 import { resolveAuditConfig, UxConfigError } from '../src/ux/config.mjs';
 import { discoverPreviewForHead } from '../src/ux/discover.mjs';
+import { DESIGN_MODES, diffDesign } from '../src/design/diff.mjs';
+import { DesignInputError, loadDesignDocument } from '../src/design/figcraft.mjs';
+import { renderDesignDiffReport } from '../src/design/report.mjs';
 
 const printHelp = () => {
   console.log(`
@@ -39,6 +43,7 @@ Comandos:
   sync        Sincroniza AGENTS.md, CLAUDE.md, .cursorrules e copilot-instructions
   review      Executa auditoria de Spec, Standards e UX no diff da branch atual
   ux-audit    Renderiza a UI (rotas × temas × viewports) e mede overflow, contraste, alvos de toque e erros
+  design-diff Compara dois arquivos de design (.figcraft) e reprova o re-skin que mudar algo além de cor
 
 Códigos de saída de 'review': 0 sem bloqueio, 1 reprovado, 2 inconclusivo
 
@@ -72,6 +77,14 @@ Opções para 'ux-audit' (padrões vêm da seção "ux" do agent.config.json):
   --local           Usa Chromium local em vez de BROWSERLESS_HOST/BROWSERLESS_TOKEN
   --json            Imprime o resultado em JSON
   Códigos de saída: 0 sem bloqueio, 1 achado grave, 2 erro de configuração/conexão
+
+Opções para 'design-diff':
+  --base <path>     Arquivo de design aprovado (.figcraft ou document.json)
+  --head <path>     Arquivo entregue, que deve ser uma cópia do base
+  --mode <m>        reskin (padrão): só cores, paints e variables de cor podem mudar
+  --output <path>   Relatório Markdown (padrão: DESIGN_DIFF_REPORT.md)
+  --json            Imprime o resultado em JSON
+  Códigos de saída: 0 só cor mudou, 1 mudança fora de cor, 2 entrada inválida
 
 Exemplos:
   npx @apenasgabs/agent-standards init
@@ -236,6 +249,60 @@ const main = async () => {
       console.error(`❌ ${err.message}`);
       process.exitCode = 2;
     }
+    return;
+  }
+
+  if (command === 'design-diff') {
+    let values;
+    try {
+      ({ values } = parseArgs({
+        args: args.slice(1),
+        options: { base: { type: 'string' }, head: { type: 'string' }, mode: { type: 'string' }, output: { type: 'string' }, json: { type: 'boolean' } },
+      }));
+    } catch (err) {
+      console.error(`❌ ${err.message}`);
+      process.exitCode = 2;
+      return;
+    }
+    const mode = values.mode ?? 'reskin';
+    if (!DESIGN_MODES.includes(mode)) {
+      console.error(`❌ --mode aceita: ${DESIGN_MODES.join(', ')}.`);
+      process.exitCode = 2;
+      return;
+    }
+    if (!values.base || !values.head) {
+      console.error('❌ Informe --base e --head (arquivos .figcraft ou document.json).');
+      process.exitCode = 2;
+      return;
+    }
+    // Qualquer falha ao ler as entradas ou gravar o relatório é erro de entrada (2), nunca "reprovado" (1).
+    const inputError = (err) => {
+      console.error(`❌ ${err instanceof DesignInputError ? err.message : `entrada inválida: ${err.message}`}`);
+      process.exitCode = 2;
+    };
+    let base;
+    let head;
+    try {
+      base = loadDesignDocument(values.base);
+      head = loadDesignDocument(values.head);
+    } catch (err) {
+      inputError(err);
+      return;
+    }
+    const res = diffDesign(base, head, { mode });
+    const reportPath = resolve(cwd, values.output ?? 'DESIGN_DIFF_REPORT.md');
+    try {
+      writeFileSync(reportPath, renderDesignDiffReport(res, { base: values.base, head: values.head }));
+    } catch (err) {
+      inputError(new Error(`não foi possível gravar o relatório em ${reportPath} (${err.message})`));
+      return;
+    }
+    if (values.json) console.log(JSON.stringify({ ...res, reportPath }, null, 2));
+    else {
+      console.log(`🏁 Resultado: ${statusLabel(res.status)} · 🔴 ${res.stats.blocking} bloqueio(s) · 🟡 ${res.stats.warnings} aviso(s) · 🎨 ${res.stats.colorChanges} mudança(s) de cor`);
+      console.log(`📄 Relatório: ${reportPath}`);
+    }
+    if (res.status === 'NEEDS_CHANGES') process.exitCode = 1;
     return;
   }
 
