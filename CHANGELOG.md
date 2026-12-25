@@ -5,6 +5,23 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [1.3.0](https://github.com/ApenasGabs/agent-standards/compare/v1.2.0...v1.3.0) (2026-12-25)
+
+### ✨ Features
+
+* **design-diff:** gate determinístico de re-skin para arquivos .figcraft (Refs [#40](https://github.com/ApenasGabs/agent-standards/issues/40)) ([1d1a160](https://github.com/ApenasGabs/agent-standards/commit/1d1a1608a6b2d45725c89097ae39e58d389419d6))
+
+### 🐛 Bug Fixes
+
+* **design-diff:** bloquear imagem ocultada e validar bound/style/prototype (Refs [#40](https://github.com/ApenasGabs/agent-standards/issues/40)) ([8ef8d0d](https://github.com/ApenasGabs/agent-standards/commit/8ef8d0da98f543e0570f8377ac635bc20fef1e9b))
+* **design-diff:** comparar ocultação de imagem posição a posição (Refs [#40](https://github.com/ApenasGabs/agent-standards/issues/40)) ([2b4d675](https://github.com/ApenasGabs/agent-standards/commit/2b4d675d3aece700778749f144dca283cedea3a2))
+* **design-diff:** tornar o gate fail-closed e mapear entrada malformada para saída 2 (Refs [#40](https://github.com/ApenasGabs/agent-standards/issues/40)) ([baf188d](https://github.com/ApenasGabs/agent-standards/commit/baf188d81e9738b8af0719f1347a027f771fb442))
+
+### 📚 Documentation
+
+* **design-diff:** detalhar allowlist de paints, ligações e bytes de imagem (Refs [#40](https://github.com/ApenasGabs/agent-standards/issues/40)) ([504f899](https://github.com/ApenasGabs/agent-standards/commit/504f899b68e04296451d42683d9d0eb5d6796b87))
+* **design-diff:** documentar o gate de re-skin no README e na skill (Refs [#40](https://github.com/ApenasGabs/agent-standards/issues/40)) ([ebbe729](https://github.com/ApenasGabs/agent-standards/commit/ebbe7297e9e608c4bda138cf29771cb92deaadf2))
+
 ## [1.2.0](https://github.com/ApenasGabs/agent-standards/compare/v1.1.0...v1.2.0) (2026-12-24)
 
 ### ✨ Features
