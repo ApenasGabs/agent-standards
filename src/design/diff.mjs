@@ -124,9 +124,13 @@ const comparePaints = (out, ref, key, before, after) => {
     });
     return;
   }
-  const hidden = (list) => (list ?? []).filter(isHiddenImage).length;
-  if (hidden(after) > hidden(before)) {
-    out.block('design-image', { ...ref, property: key, message: `imagem ocultada (visible: false ou opacity: 0) em "${key}"` });
+  // Os paints não-cor já batem posição a posição; compara qual imagem está oculta, nos dois sentidos.
+  const hiddenFlags = (list) => (list ?? []).filter((p) => !isColorPaint(p)).map(isHiddenImage);
+  const hb = hiddenFlags(before);
+  const ha = hiddenFlags(after);
+  const flipped = ha.findIndex((h, i) => h !== hb[i]);
+  if (flipped !== -1) {
+    out.block('design-image', { ...ref, property: key, message: `imagem ${ha[flipped] ? 'ocultada' : 'reexibida'} (visible/opacity 0) em "${key}"` });
     return;
   }
   out.color({ ...ref, property: key, before: describePaints(before), after: describePaints(after) });

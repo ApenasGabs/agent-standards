@@ -427,3 +427,14 @@ test('bound, style e prototype que não são objeto viram DesignInputError', () 
     assert.throws(() => parseDesignDocument(Buffer.from(JSON.stringify(doc))), (e) => e instanceof DesignInputError && new RegExp(`"${key}" do nó "4"`).test(e.message), key);
   }
 });
+
+test('trocar qual imagem está oculta ou reexibir uma imagem oculta reprova', () => {
+  const img = (hash, extra = {}) => ({ type: 'image', hash, scale_mode: 'fill', ...extra });
+  const base = mutate((d) => { d.nodes[5].fills = [img('img-avatar', { visible: false }), img('img-avatar')]; });
+  const swapped = mutate((d) => { d.nodes[5].fills = [img('img-avatar'), img('img-avatar', { visible: false })]; });
+  const shown = mutate((d) => { d.nodes[5].fills = [img('img-avatar'), img('img-avatar')]; });
+  assert.deepEqual(rules(diffDesign(base, swapped)), ['design-image']);
+  const res = diffDesign(base, shown);
+  assert.deepEqual(rules(res), ['design-image']);
+  assert.match(res.findings[0].message, /reexibida/);
+});
